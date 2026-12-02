@@ -3,6 +3,7 @@
   "model": "v4-RNNT",
   "language": "auto",
   "whisper_cpu": "whisper.cpp",
+  "ffmpeg_args": "",
   "device": "Auto",
   "cpu_threads": 0,
   "include_timestamps": false,

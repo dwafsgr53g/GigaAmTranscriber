@@ -26,6 +26,16 @@ def test_create_profile_add_samples_and_list_metadata(tmp_path):
     assert len(stored["profiles"][0]["samples"][0]["embedding"]) == 256
 
 
+def test_empty_profile_can_be_listed_and_then_populated(tmp_path):
+    path = tmp_path / "profiles.json"
+    profile = voice_profiles.create_profile("Иван", path)
+    assert voice_profiles.list_profiles(path) == [{"id": profile["id"], "name": "Иван", "samples": 0}]
+    assert voice_profiles.profile_embeddings(path) == []
+    voice_profiles.add_sample(profile["id"], "voice.wav", vector(7), path)
+    assert voice_profiles.list_profiles(path)[0]["samples"] == 1
+    assert voice_profiles.profile_embeddings(path)[0]["embedding"][7] == pytest.approx(1.0)
+
+
 def test_profile_names_are_unique_case_insensitively(tmp_path):
     path = tmp_path / "profiles.json"
     voice_profiles.create_profile("Anna", path)

@@ -256,7 +256,9 @@ class Worker(threading.Thread):
         -> (samples, start in seconds)."""
         (left, right) = windows
         offset = max(0.0, left[0] - REREAD_MARGIN)
-        samples = decode_range(path, offset, right[1] + REREAD_MARGIN - offset, ffmpeg_args=ffmpeg_args)
+        duration = right[1] + REREAD_MARGIN - offset
+        samples = (decode_range(path, offset, duration, ffmpeg_args=ffmpeg_args)
+                   if ffmpeg_args else decode_range(path, offset, duration))
         start = fix.quietest_point(samples, offset, *left)
         end = fix.quietest_point(samples, offset, *right)
         return samples[int(round((start - offset) * SAMPLE_RATE)):int(round((end - offset) * SAMPLE_RATE))], start
@@ -325,7 +327,7 @@ class Worker(threading.Thread):
         try:
             model = self._speaker_model_for(
                 device, threads, on_load=lambda: self.events.put(("diarize_loading", request)))
-            audio = decode_audio(path, ffmpeg_args=ffmpeg_args)
+            audio = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
             last = [0.0]
 
             def progress(done, total):
@@ -352,7 +354,7 @@ class Worker(threading.Thread):
         self.cancel.clear()
         try:
             model = self._speaker_model_for(device, threads)
-            samples = decode_audio(path, ffmpeg_args=ffmpeg_args)
+            samples = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
             embedding = model.embed_reference(samples)
             self.events.put(("voice_sample_result", request, profile_id, str(path), embedding.tolist(), None))
         except Exception as error:
@@ -379,7 +381,7 @@ def _job_subject(job):
         return job[1]
     if job[0] == "transcribe":
         return job[2]
-    if job[0] in ("reread", "suggest", "diarize"):
+    if job[0] in ("reread", "suggest", "diarize", "voice_sample"):
         return job[1]
     return None
 
@@ -554,7 +556,10 @@ class WorkerProcess:
             self.events.put((kind + "_done", subject))
             return
         if kind == "diarize":
-            self.events.put(("diarize_result", subject, None, text))
+            self.events.put(("diarize_result", subject, None, None, text))
+            return
+        if kind == "voice_sample":
+            self.events.put(("voice_sample_result", subject, None, "", None, text))
             return
         if loading is not None:
             self.events.put(("load_failed", loading, text))

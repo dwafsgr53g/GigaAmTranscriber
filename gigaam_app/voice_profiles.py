@@ -68,8 +68,7 @@ def _read(path=None):
                 "name": Path(str(sample.get("name") or "sample")).name,
                 "embedding": _normalise_embedding(sample.get("embedding")).tolist(),
             })
-        if not clean_samples:
-            raise ValueError(f"Voice profile {name!r} has no samples")
+        # An empty profile is valid while the user is still selecting its first samples.
         profiles.append({"id": profile_id, "name": name, "samples": clean_samples})
     return target, profiles
 
@@ -157,6 +156,8 @@ def profile_embeddings(path=None):
     _, profiles = _read(path)
     result = []
     for profile in profiles:
+        if not profile["samples"]:
+            continue
         samples = np.stack([_normalise_embedding(item["embedding"]) for item in profile["samples"]])
         mean = samples.mean(axis=0)
         norm = float(np.linalg.norm(mean))

@@ -1502,8 +1502,9 @@ class Controller:
             self._emit_files()  # waiting files now say they wait for the speakers
             return True
         while self.voice_sample_queue:
-            entry = self.voice_sample_queue.pop(0)
+            entry = self.voice_sample_queue[0]
             if not any(item["id"] == entry["profile_id"] for item in voice_profiles.list_profiles()):
+                self.voice_sample_queue.pop(0)
                 self._notice("Голосовой профиль удалён; образец пропущен")
                 continue
             if catalog.installed_folder(catalog.SPEAKER_MODEL) is None:
@@ -1513,6 +1514,7 @@ class Controller:
                 self.worker.jobs.put(("download", info))
                 self._notice(f"Скачиваются модели для обработки образца голоса ({size_text(info.download_size)})")
                 return True
+            self.voice_sample_queue.pop(0)
             request = next(self.voice_sample_ids)
             self.voice_sample_busy = {"request": request, **entry}
             self.worker.cancel.clear()
@@ -1539,7 +1541,11 @@ class Controller:
         elif kind == "diarize_found":
             search["found"] = args[0]
         elif kind == "diarize_result":
-            turns, centroids, error = args
+            if len(args) == 2:  # compatibility with the earlier worker event shape
+                turns, error = args
+                centroids = None
+            else:
+                turns, centroids, error = args
             self.diarizing = None
             if current and turns is not None:
                 turns = [diarize.Turn(start, end, speaker) for start, end, speaker in turns]
@@ -2029,7 +2035,8 @@ class Controller:
     def _pump(self):
         """Start the next waiting file if nothing runs; with no file to start, the speaker
         searches go first, then the suggested fixes (both run on the same worker)."""
-        if not self.ready_called or self.running is not None or self.downloading is not None:
+        if (not self.ready_called or self.running is not None or self.downloading is not None
+                or self.voice_sample_busy is not None):
             return
         if self.diarizing is not None or self.speaker_download is not None:
             return  # a whole-file job on the worker; its end calls _pump again

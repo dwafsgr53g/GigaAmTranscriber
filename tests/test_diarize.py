@@ -178,10 +178,10 @@ def test_worker_diarize_job_sends_turns(monkeypatch, tmp_path):
     while not events.empty():
         got.append(events.get())
     assert got[0] == ("diarize_loading", 7)
-    assert ("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None) in got
+    assert ("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None) in got
     # The model's own count comes just before the result (the window's hint).
-    assert got.index(("diarize_found", 7, 4)) + 1 == got.index(("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None))
-    assert ("diarize_result", 8, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None) in got
+    assert got.index(("diarize_found", 7, 4)) + 1 == got.index(("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None))
+    assert ("diarize_result", 8, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None) in got
     assert FakeModel.loads == 1   # loaded once, kept for the next file
 
 
@@ -192,8 +192,8 @@ def test_worker_diarize_reports_a_missing_model(monkeypatch):
     monkeypatch.setattr(catalog, "installed_folder", lambda info: None)
     events = queue.Queue()
     Worker(events)._diarize(1, "a.wav", "cpu", 0)
-    kind, request, turns, error = events.get()
-    assert (kind, request, turns) == ("diarize_result", 1, None) and "Speakers" in error
+    kind, request, turns, centroids, error = events.get()
+    assert (kind, request, turns, centroids) == ("diarize_result", 1, None, None) and "Speakers" in error
 
 
 def test_embed_reference_uses_the_same_single_speaker_centroid():

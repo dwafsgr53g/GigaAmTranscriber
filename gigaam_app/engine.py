@@ -173,7 +173,7 @@ class Transcriber:
 
         started = time.perf_counter()
         result = Transcript(source=str(path), model=self.model_label, device=self.device_label)
-        audio = decode_audio(path, ffmpeg_args=ffmpeg_args)
+        audio = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
         n_samples = len(audio)
         result.audio_seconds = n_samples / SAMPLE_RATE
         finder = ChunkFinder(n_samples, options)

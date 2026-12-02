@@ -8,6 +8,12 @@ Windows and Linux (window and command line) and Linux Docker images.
 second model for other languages and for English terms inside Russian speech.
 Since v0.6.0 it can also find who speaks when and name the speakers in the text
 (pyannote community-1 models rebuilt for ONNX Runtime, a 33 MB download).
+The fork also supports local reference voice profiles: add one or more clean recordings of
+the same person and detected speakers can be matched to the saved profile. Only voice
+embeddings are retained; reference audio files are not copied. This labels speakers, but
+does not separate overlapping voices or suppress other speakers from the transcript.
+An optional FFmpeg audio filter (-af / -filter:a) can be configured for transcription,
+speaker detection and reference samples.
 Since v0.7.0 Whisper can run on the processor with faster-whisper as well (an optional
 780 MB download, faster than whisper.cpp there).
 

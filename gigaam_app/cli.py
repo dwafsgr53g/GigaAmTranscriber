@@ -317,7 +317,8 @@ def find_speakers(model, path, result, count, ffmpeg_args=None):
     from . import voice_profiles
     from .diarize import assign_speakers
     started = time.perf_counter()
-    found = model.diarize(decode_audio(path, ffmpeg_args=ffmpeg_args), num_speakers=count)
+    audio = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
+    found = model.diarize(audio, num_speakers=count)
     result.speakers = assign_speakers(result.segments, found.exclusive_turns)
     if found.centroids is not None:
         matches = voice_profiles.match_speakers(found.centroids)

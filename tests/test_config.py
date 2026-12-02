@@ -76,6 +76,18 @@ def test_whisper_and_its_language_load():
     assert json.loads(settings.to_json())["language"] == "en"
 
 
+def test_ffmpeg_filter_setting_is_validated_and_round_trips():
+    settings = config.parse({"ffmpeg_args": '-af "highpass=f=80,afftdn=nf=-25"'})
+    assert settings.ffmpeg_args == '-af "highpass=f=80,afftdn=nf=-25"'
+    assert config.parse(json.loads(settings.to_json())).ffmpeg_args == settings.ffmpeg_args
+    with pytest.raises(ValueError, match="ffmpeg_args"):
+        config.parse({"ffmpeg_args": ["-af", "anull"]})
+    with pytest.raises(ValueError, match="Only one FFmpeg audio filter"):
+        config.parse({"ffmpeg_args": "-i input.wav"})
+    with pytest.raises(ValueError, match="Only one FFmpeg audio filter"):
+        config.parse({"ffmpeg_args": '-af "anull" -ar 8000'})
+
+
 def test_speaker_names_shown_by_default_and_round_trip():
     assert config.Settings().show_speakers is True
     again = config.parse(json.loads(config.parse({"show_speakers": False}).to_json()))

@@ -452,7 +452,8 @@ def test_settings_apply_to_the_next_file_and_reload_the_model(app, media):
                                           "include_timestamps": False, "terms": "",
                                           "doubt_marks": True, "doubt_style": "underline",
                                           "doubt_light": 0.97, "doubt_strong": 0.80, "player_volume": 1.0,
-                                          "suggest": "gpu", "whisper_cpu": "whisper.cpp", "speakers": False,
+                                          "suggest": "gpu", "whisper_cpu": "whisper.cpp", "ffmpeg_args": "",
+                                          "speakers": False,
                                           "show_speakers": True,
                                           "vad_min_silence_ms": 2000, "vad_threshold": 0.5, "max_duration": 25.0}
     assert app.fake_worker.take() == [("load", ("v4-RNNT", "cpu", 4))]
@@ -770,7 +771,8 @@ def test_reread_sends_the_piece_with_context(app, finished, monkeypatch):
     assert [model["title"] for model in answer["models"]][:2] == ["GigaAM v4 RNNT", "GigaAM v3 RNNT"]
     assert not answer["whisper_missing"] and not answer["waiting"]
     [job] = app.fake_worker.take()
-    kind, request, path, windows, models, device, threads, language, terms = job
+    kind, request, path, windows, models, device, threads, language, terms, prefix, ffmpeg_args = job
+    assert prefix == "reread" and ffmpeg_args == ""
     assert (kind, request, path, models, terms) == ("reread", answer["request"], finished.path,
                                                      ["v4-RNNT", "RNNT", "CTC", "Whisper"], "Tools Calling, LLM")
     # Context: the words within 1.5 s on each side ("любимый" .. "и"), cut in the gaps outside them.
@@ -1624,7 +1626,7 @@ def test_the_setting_downloads_the_models_then_finds_the_speakers(app, media, mo
     monkeypatch.setattr(catalog, "installed_folder", lambda info: tmp_path)
     app.handle(("download_done", "Speakers", tmp_path))
     [job] = speaker_jobs(app)
-    assert job[0] == "diarize" and job[2] == item.path and job[3:] == ("auto", 0, None)
+    assert job[0] == "diarize" and job[2] == item.path and job[3:] == ("auto", 0, None, "")
     request = job[1]
     app.handle(("diarize_loading", request))
     assert app._file_view(item)["speakers"]["text"] == "Определяю говорящих: загрузка моделей..."
