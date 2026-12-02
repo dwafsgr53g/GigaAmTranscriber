@@ -2,6 +2,7 @@
 
 import io
 import os
+import shlex
 import subprocess
 import wave
 
@@ -10,6 +11,32 @@ import numpy as np
 from .paths import ffmpeg_executable
 
 SAMPLE_RATE = 16000
+
+
+def parse_ffmpeg_args(value):
+    """Parse the optional custom FFmpeg audio filter without invoking a shell.
+
+    Only -af / -filter:a are accepted. Input, output, codec, stream mapping and
+    sample-rate switches remain owned by the application, so a filter cannot
+    accidentally redirect output or invalidate the recognizer's audio format.
+    """
+    if value is None or not str(value).strip():
+        return []
+    text = str(value).strip()
+    if len(text) > 500:
+        raise ValueError("FFmpeg filter arguments must be at most 500 characters")
+    try:
+        parts = shlex.split(text, posix=True)
+    except ValueError as error:
+        raise ValueError(f"Invalid FFmpeg filter arguments: {error}") from error
+    if len(parts) == 1 and (parts[0].startswith("-af=") or parts[0].startswith("-filter:a=")):
+        option, expression = parts[0].split("=", 1)
+        parts = [option, expression]
+    if len(parts) != 2 or parts[0] not in ("-af", "-filter:a") or not parts[1].strip():
+        raise ValueError('Only one FFmpeg audio filter is supported, e.g. -af "highpass=f=80,afftdn=nf=-25"')
+    if "\x00" in parts[1]:
+        raise ValueError("FFmpeg filter cannot contain a NUL character")
+    return parts
 # Formats the window's page plays as they are (WebView2; WebKitGTK with the usual GStreamer
 # plugins), told by the file name. Others get a playable copy first (start_playable_copy).
 PLAYABLE_SUFFIXES = {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".opus", ".flac", ".webm", ".mp4"}
@@ -33,20 +60,22 @@ def _range_arguments(path, start, duration):
     return ["-ss", f"{max(0.0, start):.3f}", "-t", f"{max(0.0, duration):.3f}", "-i", str(path)]
 
 
-def decode_audio(path) -> np.ndarray:
+def decode_audio(path, ffmpeg_args=None) -> np.ndarray:
     """Return the whole file as float32 samples in [-1, 1].
 
-    The file is decoded once; every later stage slices this array.
+    The optional filter is applied before downmixing/resampling. The file is
+    decoded once; every later stage slices this array.
     """
-    data = _run_ffmpeg(path, ["-i", str(path), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-                              "-f", "s16le", "-acodec", "pcm_s16le", "-"])
+    data = _run_ffmpeg(path, ["-i", str(path), *parse_ffmpeg_args(ffmpeg_args), "-vn", "-ac", "1",
+                              "-ar", str(SAMPLE_RATE), "-f", "s16le", "-acodec", "pcm_s16le", "-"])
     return np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def decode_range(path, start, duration) -> np.ndarray:
+def decode_range(path, start, duration, ffmpeg_args=None) -> np.ndarray:
     """Samples of `duration` seconds from `start` (a selected part of the text)."""
-    data = _run_ffmpeg(path, [*_range_arguments(path, start, duration), "-vn", "-ac", "1",
-                              "-ar", str(SAMPLE_RATE), "-f", "s16le", "-acodec", "pcm_s16le", "-"])
+    data = _run_ffmpeg(path, [*_range_arguments(path, start, duration), *parse_ffmpeg_args(ffmpeg_args),
+                              "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+                              "-f", "s16le", "-acodec", "pcm_s16le", "-"])
     return np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
 
 

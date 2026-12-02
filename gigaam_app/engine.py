@@ -154,7 +154,7 @@ class Transcriber:
             self.asr.set_language(language)
 
     def transcribe(self, path, options=None, on_progress=None, on_segment=None,
-                   should_cancel=None, on_stats=None):
+                   should_cancel=None, on_stats=None, ffmpeg_args=None):
         """Transcribe one file and return a Transcript.
 
         Callbacks run on the calling thread:
@@ -173,7 +173,7 @@ class Transcriber:
 
         started = time.perf_counter()
         result = Transcript(source=str(path), model=self.model_label, device=self.device_label)
-        audio = decode_audio(path)
+        audio = decode_audio(path, ffmpeg_args=ffmpeg_args)
         n_samples = len(audio)
         result.audio_seconds = n_samples / SAMPLE_RATE
         finder = ChunkFinder(n_samples, options)

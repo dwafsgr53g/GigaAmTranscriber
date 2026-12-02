@@ -85,6 +85,8 @@ class Worker(threading.Thread):
                     self._suggest(*job[1:])
                 elif job[0] == "diarize":
                     self._diarize(*job[1:])
+                elif job[0] == "voice_sample":
+                    self._voice_sample(*job[1:])
                 elif job[0] == "whisper_gpu":
                     self._whisper_gpu()
             except Exception as error:  # every failure is shown in the window
@@ -180,7 +182,7 @@ class Worker(threading.Thread):
         self.events.put(("download_done", model, folder))
 
     def _transcribe(self, path, key, options, formats, language=None, doubt_below=LLM_DOUBT_BELOW,
-                    subtitles_without_punctuation=False):
+                    subtitles_without_punctuation=False, ffmpeg_args=None):
         self.cancel.clear()
         engine = self._ensure(key)
         engine.set_language(language)  # Whisper only; changing it needs no reload
@@ -188,12 +190,16 @@ class Worker(threading.Thread):
             self.events.put(("finished", None, []))
             return
         self.events.put(("status", "Поиск речи..."))
-        result = engine.transcribe(
-            path, options,
-            on_progress=lambda stage, fraction: self.events.put(("progress", stage, fraction)),
-            on_segment=lambda segment: self.events.put(("segment", segment)),
-            on_stats=lambda transcript: self.events.put(("stats", transcript)),
-            should_cancel=self.cancel.is_set)
+        callbacks = {
+            "on_progress": lambda stage, fraction: self.events.put(("progress", stage, fraction)),
+            "on_segment": lambda segment: self.events.put(("segment", segment)),
+            "on_stats": lambda transcript: self.events.put(("stats", transcript)),
+            "should_cancel": self.cancel.is_set,
+        }
+        # Keep older/fake transcribers compatible when no custom filter is configured.
+        if ffmpeg_args:
+            callbacks["ffmpeg_args"] = ffmpeg_args
+        result = engine.transcribe(path, options, **callbacks)
         written = write_outputs(result, formats, doubt_below=doubt_below,
                                 subtitles_without_punctuation=subtitles_without_punctuation) if result.segments else []
         self.events.put(("finished", result, written))
@@ -217,7 +223,7 @@ class Worker(threading.Thread):
         return self.spare[key]
 
     def _reread(self, request, path, windows, models, device, threads, language=None, prompt=None,
-                prefix="reread"):
+                prefix="reread", ffmpeg_args=None):
         """Recognise a selected part again with each model in turn (plan 03 A3).
 
         windows: ((left_lo, left_hi), (right_lo, right_hi)) from fix.search_windows; the
@@ -226,7 +232,7 @@ class Worker(threading.Thread):
         "suggest" for a group of doubtful words (plan 06).
         """
         try:
-            piece, start = self._cut(path, windows)
+            piece, start = self._cut(path, windows, ffmpeg_args)
         except Exception as error:  # the file is gone or unreadable: no model can run
             self.events.put((prefix + "_failed", request, str(error) or type(error).__name__))
             self.events.put((prefix + "_done", request))
@@ -245,17 +251,18 @@ class Worker(threading.Thread):
         self.events.put((prefix + "_done", request))
 
     @staticmethod
-    def _cut(path, windows):
+    def _cut(path, windows, ffmpeg_args=None):
         """The audio between the quietest points of the two windows of fix.search_windows
         -> (samples, start in seconds)."""
         (left, right) = windows
         offset = max(0.0, left[0] - REREAD_MARGIN)
-        samples = decode_range(path, offset, right[1] + REREAD_MARGIN - offset)
+        samples = decode_range(path, offset, right[1] + REREAD_MARGIN - offset, ffmpeg_args=ffmpeg_args)
         start = fix.quietest_point(samples, offset, *left)
         end = fix.quietest_point(samples, offset, *right)
         return samples[int(round((start - offset) * SAMPLE_RATE)):int(round((end - offset) * SAMPLE_RATE))], start
 
-    def _suggest(self, request, path, windows, models, device, threads, language=None, prompt=None, more=()):
+    def _suggest(self, request, path, windows, models, device, threads, language=None, prompt=None, more=(),
+                 ffmpeg_args=None):
         """Read pieces with doubtful words again for the suggestion search (plan 06).
 
         The first piece is windows / language; more holds (windows, language) of further
@@ -268,7 +275,7 @@ class Worker(threading.Thread):
         pieces = []
         try:
             for part_windows, _ in parts:
-                pieces.append(self._cut(path, part_windows))
+                pieces.append(self._cut(path, part_windows, ffmpeg_args))
         except Exception as error:  # the file is gone or unreadable: no model can run
             self.events.put(("suggest_failed", request, str(error) or type(error).__name__))
             self.events.put(("suggest_done", request))
@@ -297,22 +304,28 @@ class Worker(threading.Thread):
                     self.events.put(("suggest_result", request, model, None, str(error) or type(error).__name__, index))
         self.events.put(("suggest_done", request))
 
-    def _diarize(self, request, path, device, threads, num_speakers=None):
+    def _speaker_model_for(self, device, threads, on_load=None):
+        """Load/reuse the ONNX speaker model for diarization and reference samples."""
+        folder = catalog.installed_folder(catalog.SPEAKER_MODEL)
+        if folder is None:
+            raise catalog.ModelNotInstalled(catalog.SPEAKER_MODEL)
+        if self.speaker_model is None or self.speaker_model[:2] != (device, threads):
+            if on_load is not None:
+                on_load()
+            if self.speaker_model is not None and _uses_directml(self.speaker_model[2]):
+                self._free_directml()
+            self.speaker_model = None
+            model = diarize.SpeakerModel(folder, device=device, cpu_threads=threads or None)
+            self.speaker_model = (device, threads, model)
+        return self.speaker_model[2]
+
+    def _diarize(self, request, path, device, threads, num_speakers=None, ffmpeg_args=None):
         """Find who speaks when in a whole file (plan 07)."""
         self.cancel.clear()
         try:
-            folder = catalog.installed_folder(catalog.SPEAKER_MODEL)
-            if folder is None:
-                raise catalog.ModelNotInstalled(catalog.SPEAKER_MODEL)
-            if self.speaker_model is None or self.speaker_model[:2] != (device, threads):
-                self.events.put(("diarize_loading", request))
-                if self.speaker_model is not None and _uses_directml(self.speaker_model[2]):
-                    self._free_directml()
-                self.speaker_model = None
-                model = diarize.SpeakerModel(folder, device=device, cpu_threads=threads or None)
-                self.speaker_model = (device, threads, model)
-            model = self.speaker_model[2]
-            audio = decode_audio(path)
+            model = self._speaker_model_for(
+                device, threads, on_load=lambda: self.events.put(("diarize_loading", request)))
+            audio = decode_audio(path, ffmpeg_args=ffmpeg_args)
             last = [0.0]
 
             def progress(done, total):
@@ -324,14 +337,27 @@ class Worker(threading.Thread):
             result = model.diarize(audio, num_speakers=num_speakers, on_progress=progress,
                                    should_cancel=self.cancel.is_set)
         except Exception as error:
-            self.events.put(("diarize_result", request, None, str(error) or type(error).__name__))
+            self.events.put(("diarize_result", request, None, None, str(error) or type(error).__name__))
             return
         if result.cancelled:
-            self.events.put(("diarize_result", request, None, None))
+            self.events.put(("diarize_result", request, None, None, None))
             return
         turns = [(turn.start, turn.end, turn.speaker) for turn in result.exclusive_turns]
+        centroids = result.centroids.tolist() if result.centroids is not None else None
         self.events.put(("diarize_found", request, result.found))
-        self.events.put(("diarize_result", request, turns, None))
+        self.events.put(("diarize_result", request, turns, centroids, None))
+
+    def _voice_sample(self, request, profile_id, path, device, threads, ffmpeg_args=None):
+        """Create a reference embedding from one selected local audio file."""
+        self.cancel.clear()
+        try:
+            model = self._speaker_model_for(device, threads)
+            samples = decode_audio(path, ffmpeg_args=ffmpeg_args)
+            embedding = model.embed_reference(samples)
+            self.events.put(("voice_sample_result", request, profile_id, str(path), embedding.tolist(), None))
+        except Exception as error:
+            self.events.put(("voice_sample_result", request, profile_id, str(path), None,
+                             str(error) or type(error).__name__))
 
 
 def _uses_directml(model):

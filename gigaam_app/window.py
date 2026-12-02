@@ -18,7 +18,7 @@ import sys
 import threading
 
 from . import __version__
-from .controller import FILE_DIALOG_TYPES, Controller
+from .controller import FILE_DIALOG_TYPES, VOICE_FILE_DIALOG_TYPES, Controller
 from .history import History
 from .paths import history_dir
 from .worker import WorkerProcess
@@ -273,6 +273,18 @@ class Api:
 
     def find_speakers(self, file_id, count=None):
         return self._controller.find_speakers(file_id, count)
+
+    def create_voice_profile(self, name):
+        return self._controller.create_voice_profile(name)
+
+    def remove_voice_profile(self, profile_id):
+        return self._controller.remove_voice_profile(profile_id)
+
+    def pick_voice_samples(self, profile_id):
+        import webview
+        paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                                file_types=VOICE_FILE_DIALOG_TYPES)
+        return self._controller.add_voice_samples(profile_id, list(paths or []))
 
     def cancel_speakers(self, file_id):
         return self._controller.cancel_speakers(file_id)

@@ -62,6 +62,7 @@ class Settings:
     player_volume: float = 1.0        # the window's player, 0..1
     suggest: str = "gpu"              # one of SUGGEST_MODES: look for other readings after each file
     whisper_cpu: str = "whisper.cpp"  # one of WHISPER_CPU_ENGINES: Whisper on the processor (search, main text)
+    ffmpeg_args: str = ""             # optional FFmpeg audio filter, e.g. -af "highpass=f=80"
     speakers: bool = False            # find who speaks when after each file (plan 07)
     show_speakers: bool = True        # the window shows the speaker names (switch "Говорящие"); files always have them
     outputs: list = field(default_factory=lambda: list(DEFAULT_FORMATS))
@@ -138,6 +139,12 @@ def parse(data):
             if value not in WHISPER_CPU_ENGINES:
                 raise ValueError(f"whisper_cpu: expected one of {', '.join(WHISPER_CPU_ENGINES)}")
             settings.whisper_cpu = value
+        elif key == "ffmpeg_args":
+            if not isinstance(value, str) or len(value) > 500:
+                raise ValueError("ffmpeg_args: expected text of at most 500 characters")
+            from .audio import parse_ffmpeg_args
+            parse_ffmpeg_args(value)
+            settings.ffmpeg_args = value
         elif key in ("speakers", "show_speakers", "subtitles_without_punctuation"):
             if type(value) is not bool:
                 raise ValueError(f"{key}: expected true or false")

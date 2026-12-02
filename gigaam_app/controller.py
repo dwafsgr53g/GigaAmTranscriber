@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 
-from . import audio as audio_module, catalog, config, diarize, faster_whisper_model, fix
+from . import audio as audio_module, catalog, config, diarize, faster_whisper_model, fix, voice_profiles
 from .audio import wav_clip
 from .audio_server import AudioServer
 from .engine import DEFAULT_MODEL, MODELS, Transcript
@@ -37,6 +37,9 @@ MEDIA_SUFFIXES = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".wm
                   ".mov", ".avi", ".webm"}
 FILE_DIALOG_TYPES = ("Аудио и видео (" + ";".join("*" + suffix for suffix in sorted(MEDIA_SUFFIXES)) + ")",
                      "Все файлы (*.*)")
+VOICE_SUFFIXES = {".wav", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".wma", ".webm"}
+VOICE_FILE_DIALOG_TYPES = ("Аудио (" + ";".join("*" + suffix for suffix in sorted(VOICE_SUFFIXES)) + ")",
+                           "Все файлы (*.*)")
 
 DEVICES = (("Auto", "Авто"), ("GPU", "Видеокарта"), ("CPU", "Процессор"))
 DEVICE_NAMES = {"GPU (DirectML)": "видеокарта (DirectML)", "GPU (CUDA)": "видеокарта (CUDA)",
@@ -278,6 +281,9 @@ class Controller:
         self.diarizing = None        # dict, see _pump_speakers
         self.diarize_ids = itertools.count(1)
         self.speaker_download = None  # {"done", "total"} bytes while the speaker models download
+        self.voice_sample_queue = []  # {profile_id, path}; embedded by the same ONNX speaker model
+        self.voice_sample_busy = None  # {request, profile_id, path}
+        self.voice_sample_ids = itertools.count(1)
         self.engine = {"state": "idle", "text": "Запуск...", "detail": ""}
         self.engine_before = dict(self.engine)  # the status line before a download (faster-whisper)
         # The player (plan 05): files reach the page through a local server; formats the
@@ -445,6 +451,7 @@ class Controller:
             "cpu_count": os.cpu_count() or 8,
             "max_speakers": MAX_SPEAKERS,
             "speaker_download": size_text(catalog.SPEAKER_MODEL.download_size),
+            "voice_profiles": voice_profiles.list_profiles(),
             "whisper_cpu": self._whisper_cpu_options(),
             "speech_defaults": self._speech_view(config.Settings()),
             "speech_limits": {key: list(limits) for key, limits in SPEECH_LIMITS.items()},
@@ -475,8 +482,8 @@ class Controller:
                 "include_timestamps": s.include_timestamps,
                 "terms": s.terms, "doubt_marks": s.doubt_marks, "doubt_style": s.doubt_style,
                 "doubt_light": s.doubt_light, "doubt_strong": s.doubt_strong, "player_volume": s.player_volume,
-                "suggest": s.suggest, "whisper_cpu": s.whisper_cpu, "speakers": s.speakers,
-                "show_speakers": s.show_speakers, **self._speech_view(s)}
+                "suggest": s.suggest, "whisper_cpu": s.whisper_cpu, "ffmpeg_args": s.ffmpeg_args,
+                "speakers": s.speakers, "show_speakers": s.show_speakers, **self._speech_view(s)}
 
     # ------------------------------------------------------------------ page calls
 
@@ -820,7 +827,8 @@ class Controller:
                            "selected": (context.index(first), context.index(last)),
                            "current": fix.selected_text(segments, first, last)}
             self.worker.jobs.put(("reread", request, item.path, windows, engines, self.settings.engine_device,
-                                  self.settings.cpu_threads, self.settings.language, terms or None))
+                                  self.settings.cpu_threads, self.settings.language, terms or None,
+                                  "reread", self.settings.ffmpeg_args))
             return {"request": request, "current": self.rereading["current"],
                     "models": [{"key": key, "title": catalog.model_title(key)} for key in models],
                     "whisper_missing": "Whisper" not in models,
@@ -1118,7 +1126,7 @@ class Controller:
             more = tuple((part["windows"], part["language"]) for part in parts[1:])
             self.worker.jobs.put(("suggest", search["request"], item.path, first["windows"], search["models"],
                                   self.settings.engine_device, self.settings.cpu_threads,
-                                  first["language"], self.settings.terms or None, more))
+                                  first["language"], self.settings.terms or None, more, self.settings.ffmpeg_args))
             self._emit_file(item)
 
     def _next_part(self, item, search):
@@ -1465,7 +1473,7 @@ class Controller:
         self.diarizing: {"id", "transcript" (the result the speakers are for; a file recognised
         again meanwhile ignores them), "request", "count", "done" and "total" (windows),
         "since" ((clock, fraction) at the first progress), "loading", "cancelling"}."""
-        if self.diarizing is not None or self.speaker_download is not None:
+        if self.diarizing is not None or self.speaker_download is not None or self.voice_sample_busy is not None:
             return True
         if self.suggesting is not None and self.suggesting["request"] is not None:
             return False  # one group of doubtful words on the worker: start after it
@@ -1489,9 +1497,28 @@ class Controller:
                               "loading": False, "cancelling": False}
             self.worker.cancel.clear()
             self.worker.jobs.put(("diarize", request, item.path, self.settings.engine_device,
-                                  self.settings.cpu_threads, entry["count"]))
+                                  self.settings.cpu_threads, entry["count"], self.settings.ffmpeg_args))
             self._emit_file(item)
             self._emit_files()  # waiting files now say they wait for the speakers
+            return True
+        while self.voice_sample_queue:
+            entry = self.voice_sample_queue.pop(0)
+            if not any(item["id"] == entry["profile_id"] for item in voice_profiles.list_profiles()):
+                self._notice("Голосовой профиль удалён; образец пропущен")
+                continue
+            if catalog.installed_folder(catalog.SPEAKER_MODEL) is None:
+                info = catalog.SPEAKER_MODEL
+                self.speaker_download = {"done": 0, "total": info.download_size}
+                self.worker.cancel.clear()
+                self.worker.jobs.put(("download", info))
+                self._notice(f"Скачиваются модели для обработки образца голоса ({size_text(info.download_size)})")
+                return True
+            request = next(self.voice_sample_ids)
+            self.voice_sample_busy = {"request": request, **entry}
+            self.worker.cancel.clear()
+            self.worker.jobs.put(("voice_sample", request, entry["profile_id"], entry["path"],
+                                  self.settings.engine_device, self.settings.cpu_threads,
+                                  self.settings.ffmpeg_args))
             return True
         return False
 
@@ -1512,13 +1539,17 @@ class Controller:
         elif kind == "diarize_found":
             search["found"] = args[0]
         elif kind == "diarize_result":
-            turns, error = args
+            turns, centroids, error = args
             self.diarizing = None
             if current and turns is not None:
-                turns = [diarize.Turn(start, end, speaker) for start, end, speaker in turns]  # tuples from the worker
-                item.result.speakers = diarize.assign_speakers(item.segments, turns, item.result.speakers)
-                # The hint next to the count: with a number given, what the model would have
-                # found by itself; otherwise the speakers it did find.
+                turns = [diarize.Turn(start, end, speaker) for start, end, speaker in turns]
+                names = diarize.assign_speakers(item.segments, turns, item.result.speakers)
+                if centroids is not None:
+                    matches = voice_profiles.match_speakers(centroids)
+                    for index, match in enumerate(matches):
+                        if match is not None and index < len(names):
+                            names[index] = match["name"]
+                item.result.speakers = names
                 found = search.get("found") if search.get("count") else None
                 item.result.speakers_found = found or len(item.result.speakers)
                 self._write_again(item)
@@ -1533,6 +1564,65 @@ class Controller:
         if current:
             self._emit_file(item)
 
+    # ------------------------------------------------------------------ reference voice profiles
+
+    def list_voice_profiles(self):
+        return voice_profiles.list_profiles()
+
+    def create_voice_profile(self, name):
+        with self.lock:
+            profile = voice_profiles.create_profile(name)
+            self._emit("options", self._options())
+            self._notice(f"Создан голосовой профиль «{profile['name']}»")
+            return profile
+
+    def remove_voice_profile(self, profile_id):
+        with self.lock:
+            removed = voice_profiles.remove_profile(profile_id)
+            self.voice_sample_queue = [entry for entry in self.voice_sample_queue
+                                       if entry["profile_id"] != str(profile_id)]
+            self._emit("options", self._options())
+            return removed
+
+    def add_voice_samples(self, profile_id, paths):
+        """Queue one or more local recordings to become reference embeddings."""
+        with self.lock:
+            if not any(item["id"] == str(profile_id) for item in voice_profiles.list_profiles()):
+                raise ValueError("Голосовой профиль не найден")
+            added = []
+            for raw in paths or []:
+                path = Path(str(raw))
+                if not path.is_file():
+                    raise ValueError(f"Файл образца не найден: {path}")
+                if path.suffix.lower() not in VOICE_SUFFIXES:
+                    raise ValueError(f"Неподдерживаемый аудиоформат образца: {path.suffix}")
+                added.append({"profile_id": str(profile_id), "path": path})
+            if not added:
+                return 0
+            self.voice_sample_queue.extend(added)
+            self._notice(f"Добавлено образцов в очередь: {len(added)}")
+            self._pump()
+            return len(added)
+
+    def _voice_sample_event(self, request, profile_id, path, embedding, error):
+        busy = self.voice_sample_busy
+        if busy is None or busy["request"] != request:
+            return
+        self.voice_sample_busy = None
+        if embedding is not None:
+            try:
+                profile = next((item for item in voice_profiles.list_profiles() if item["id"] == profile_id), None)
+                if profile is None:
+                    raise ValueError("Голосовой профиль удалён")
+                voice_profiles.add_sample(profile_id, Path(path).name, embedding)
+                self._emit("options", self._options())
+                self._notice(f"Образец «{Path(path).name}» добавлен в профиль «{profile['name']}»")
+            except Exception as problem:
+                self._notice(f"Не удалось сохранить образец голоса: {problem}")
+        elif error:
+            self._notice(f"Не удалось обработать образец {Path(path).name}: {error}")
+        self._pump()
+
     def _speaker_download_progress(self, done, total):
         self.speaker_download = {"done": done, "total": total or catalog.SPEAKER_MODEL.download_size}
         if self.speaker_queue:
@@ -1544,6 +1634,7 @@ class Controller:
         self.speaker_download = None
         if folder is None:  # stopped: the window is closing
             self.speaker_queue = []
+            self.voice_sample_queue = []
             self._emit_files()
             return
         self._pump()
@@ -1556,6 +1647,7 @@ class Controller:
             if item is not None:
                 item.speaker_error = f"модели не скачались ({text})"
         self.speaker_queue = []
+        self.voice_sample_queue = []
         self._error(f"Не удалось скачать модели для определения говорящих: {text}")
         self._emit_files()
         self._pump()
@@ -1601,6 +1693,12 @@ class Controller:
                 s.suggest = change["suggest"]
             if "whisper_cpu" in change:
                 self._choose_whisper_cpu(change["whisper_cpu"])
+            if "ffmpeg_args" in change:
+                value = str(change["ffmpeg_args"] or "").strip()
+                if len(value) > 500:
+                    raise ValueError("FFmpeg filter arguments must be at most 500 characters")
+                audio_module.parse_ffmpeg_args(value)
+                s.ffmpeg_args = value
             if "speakers" in change:
                 s.speakers = bool(change["speakers"])
             if "show_speakers" in change:
@@ -1653,7 +1751,7 @@ class Controller:
                                   "include_timestamps": defaults.include_timestamps,
                                   "doubt_marks": defaults.doubt_marks, "doubt_style": defaults.doubt_style,
                                   "suggest": defaults.suggest, "whisper_cpu": defaults.whisper_cpu,
-                                  "speakers": defaults.speakers,
+                                  "ffmpeg_args": defaults.ffmpeg_args, "speakers": defaults.speakers,
                                   "show_speakers": defaults.show_speakers,
                                   "doubt_light": defaults.doubt_light, "doubt_strong": defaults.doubt_strong,
                                   **self._speech_view(defaults)})
@@ -1743,6 +1841,10 @@ class Controller:
                 name = item.path.name if item is not None else ""
                 parts.append(f"Идёт определение говорящих в файле {name}. Оно остановится, "
                              "текст останется без говорящих.")
+            if self.voice_sample_busy is not None:
+                parts.append("Обрабатывается образец голоса. Он не будет добавлен в профиль.")
+            if not parts and self.voice_sample_queue:
+                parts.append(f"Образцов голоса в очереди: {len(self.voice_sample_queue)}.")
             if not parts:
                 return None
             if waiting:
@@ -1951,7 +2053,7 @@ class Controller:
         self.running = item
         self.worker.jobs.put(("transcribe", item.path, self._engine_key(), self.settings.vad, formats,
                               self.settings.language, self.settings.doubt_light,
-                              self.settings.subtitles_without_punctuation))
+                              self.settings.subtitles_without_punctuation, self.settings.ffmpeg_args))
         self._emit_file(item)
 
     def _pump_background(self):
@@ -2018,6 +2120,8 @@ class Controller:
             self._suggest_event(kind, *args)
         elif kind.startswith("diarize_"):
             self._diarize_event(kind, *args)
+        elif kind == "voice_sample_result":
+            self._voice_sample_event(*args)
         elif kind == "download_progress":
             self._download_progress(*args)
         elif kind == "download_done":

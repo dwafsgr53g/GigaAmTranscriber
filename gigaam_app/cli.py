@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import __version__, catalog, config, download
-from .audio import decode_audio
+from .audio import decode_audio, parse_ffmpeg_args
 from .engine import MODELS, ModelNotInstalled, Transcriber
 from .outputs import FORMATS, write_outputs
 from .vad import VadOptions
@@ -37,6 +37,9 @@ def build_parser():
                              "(default: the settings file, else auto)")
     parser.add_argument("--device", choices=("auto", "gpu", "cpu"), help="default: auto")
     parser.add_argument("--threads", type=int, help="CPU threads for recognition (default: automatic)")
+    parser.add_argument("--ffmpeg-args", metavar="FILTER",
+                        help='FFmpeg audio filter, e.g. --ffmpeg-args \'-af "highpass=f=80,afftdn=nf=-25"\' '
+                             "(default: the settings file)")
     parser.add_argument("--formats", help=f"comma-separated list from {','.join(FORMATS)} "
                                           "(default: txt,timestamps)")
     parser.add_argument("--subtitles-without-punctuation", action=argparse.BooleanOptionalAction,
@@ -209,6 +212,12 @@ def main(argv=None):
     model = args.model or settings.model
     language = args.language or settings.language
     device = args.device or settings.engine_device
+    ffmpeg_args = args.ffmpeg_args if args.ffmpeg_args is not None else settings.ffmpeg_args
+    try:
+        parse_ffmpeg_args(ffmpeg_args)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
     threads = args.threads if args.threads is not None else (settings.cpu_threads or None)
     formats = args.formats.split(",") if args.formats else settings.outputs
     unknown = [fmt for fmt in formats if fmt not in FORMATS]
@@ -265,14 +274,17 @@ def main(argv=None):
                     print(f"\r  searched {searched * 100:5.1f}%  recognised {recognised * 100:5.1f}%",
                           end="", file=sys.stderr, flush=True)
 
-            result = transcriber.transcribe(path, options, on_progress=progress)
+            transcribe_kwargs = {"on_progress": progress}
+            if ffmpeg_args:
+                transcribe_kwargs["ffmpeg_args"] = ffmpeg_args
+            result = transcriber.transcribe(path, options, **transcribe_kwargs)
             if not args.quiet and sys.stderr.isatty():
                 print("\r" + " " * 40 + "\r", end="", file=sys.stderr)
             if not result.segments:
                 say(f"{path.name}: no speech found, nothing written")
                 continue
             if speaker_model is not None:
-                found, seconds = find_speakers(speaker_model, path, result, speakers or None)
+                found, seconds = find_speakers(speaker_model, path, result, speakers or None, ffmpeg_args)
                 say(f"{path.name}: {found} speaker(s) found in {seconds:.1f} s")
             written = write_outputs(result, formats, args.out_dir, doubt_below=settings.doubt_light,
                                     subtitles_without_punctuation=plain_subtitles)
@@ -300,13 +312,18 @@ def load_speaker_model(device, threads, quiet):
         return None
 
 
-def find_speakers(model, path, result, count):
-    """Give the words of result their speakers (count: the known number, or None to find it).
-    Returns (speakers with words, seconds it took)."""
+def find_speakers(model, path, result, count, ffmpeg_args=None):
+    """Assign diarized turns and any matching saved reference voice profiles."""
+    from . import voice_profiles
     from .diarize import assign_speakers
     started = time.perf_counter()
-    found = model.diarize(decode_audio(path), num_speakers=count)
+    found = model.diarize(decode_audio(path, ffmpeg_args=ffmpeg_args), num_speakers=count)
     result.speakers = assign_speakers(result.segments, found.exclusive_turns)
+    if found.centroids is not None:
+        matches = voice_profiles.match_speakers(found.centroids)
+        for index, match in enumerate(matches):
+            if match is not None and index < len(result.speakers):
+                result.speakers[index] = match["name"]
     return len(result.speakers), time.perf_counter() - started
 
 
