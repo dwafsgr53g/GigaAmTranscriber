@@ -1730,6 +1730,8 @@ function renderSettings() {
   $('speakers').checked = !!settings.speakers;
   $('speakers-size').textContent = options.speaker_download
     ? `Модели для этого (${options.speaker_download}) скачиваются при первом использовании.` : '';
+  renderVoiceProfiles(options.voice_profiles || []);
+  $('ffmpeg-filter').value = settings.ffmpeg_args || '';
   const count = $('speaker-count');
   if (!count.options.length) {  // filled once, so the chosen number stays
     const auto = el('option', '', 'авто');
@@ -1743,6 +1745,36 @@ function renderSettings() {
   }
   markAllWords();
   renderMain();  // the speaker switch follows Settings.show_speakers (also after a reset)
+}
+
+function renderVoiceProfiles(profiles) {
+  const box = $('voice-profiles');
+  box.textContent = '';
+  if (!profiles.length) {
+    box.appendChild(el('p', 'muted', 'Пока нет сохранённых голосовых профилей.'));
+    return;
+  }
+  for (const profile of profiles) {
+    const row = el('div', 'voice-profile-row');
+    const details = el('div', 'voice-profile-details');
+    details.appendChild(el('div', 'choice-title', profile.name));
+    details.appendChild(el('div', 'choice-note', `Образцов: ${profile.samples}`));
+    const actions = el('div', 'voice-profile-actions');
+    const add = el('button', 'small');
+    add.type = 'button';
+    add.textContent = 'Добавить образцы';
+    add.dataset.action = 'add-samples';
+    add.dataset.profileId = profile.id;
+    const remove = el('button', 'small danger');
+    remove.type = 'button';
+    remove.textContent = 'Удалить';
+    remove.dataset.action = 'remove-profile';
+    remove.dataset.profileId = profile.id;
+    remove.dataset.profileName = profile.name;
+    actions.append(add, remove);
+    row.append(details, actions);
+    box.appendChild(row);
+  }
 }
 
 // Plan 07 H2: the speech search settings under "Дополнительно". The page shows seconds and
@@ -1982,6 +2014,32 @@ for (const input of document.querySelectorAll('input[name="doubt-style"]')) {
 $('text').addEventListener('mouseover', showConfidence);
 $('suggest').addEventListener('change', () => changeSetting({ suggest: $('suggest').value }));
 $('speakers').addEventListener('change', () => changeSetting({ speakers: $('speakers').checked }));
+$('voice-profile-create').addEventListener('click', async () => {
+  const input = $('voice-profile-name');
+  const name = input.value.trim();
+  if (!name) { toast('Введите имя для голосового профиля'); input.focus(); return; }
+  const created = await call('create_voice_profile', name);
+  if (created) input.value = '';
+});
+$('voice-profile-name').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); $('voice-profile-create').click(); }
+});
+$('voice-profiles').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const { action, profileId, profileName } = button.dataset;
+  if (action === 'add-samples') {
+    await call('pick_voice_samples', profileId);
+  } else if (action === 'remove-profile') {
+    if (window.confirm(`Удалить профиль «${profileName}» и все его образцы?`)) {
+      await call('remove_voice_profile', profileId);
+    }
+  }
+});
+$('ffmpeg-filter').addEventListener('change', async () => {
+  const value = $('ffmpeg-filter').value.trim();
+  if (!(await changeSetting({ ffmpeg_args: value }))) renderSettings();
+});
 $('subtitles-plain').addEventListener('change', () =>
   changeSetting({ subtitles_without_punctuation: $('subtitles-plain').checked }));
 $('speaker-save').addEventListener('click', saveRename);

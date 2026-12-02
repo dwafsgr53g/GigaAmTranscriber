@@ -214,6 +214,13 @@
             Для любого готового файла их можно найти переключателем «Говорящие» над текстом или в меню «...»;
             там же можно указать, сколько людей говорит, если это известно. Щелчок по имени переименовывает
             говорящего, отдаёт реплику другому или объединяет двух говорящих. <span id="speakers-size"></span></p>
+          <div id="voice-profiles" class="voice-profiles"></div>
+          <div class="voice-profile-create">
+            <input id="voice-profile-name" type="text" maxlength="80" placeholder="Имя человека" aria-label="Имя голосового профиля">
+            <button id="voice-profile-create" class="primary" type="button">Создать профиль</button>
+          </div>
+          <p class="hint">Добавьте к профилю одну или несколько чистых записей одного человека (минимум 3 секунды каждая).
+            При определении говорящих приложение будет автоматически подписывать совпавшие голоса; незнакомые останутся без профиля.</p>
         </fieldset>
         <fieldset>
           <legend>Сохранять рядом с файлом</legend>
@@ -267,6 +274,14 @@
             </div>
             <p class="hint">Столько звука модель слушает за один раз. Больше 25 с нельзя: GigaAM слушает
               до 25 с, Whisper до 30 с. Короче: строки короче, но чаще режутся посреди фразы.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Фильтр аудио FFmpeg</legend>
+            <input id="ffmpeg-filter" class="ffmpeg-filter-input" type="text" maxlength="500"
+                   placeholder='-af "highpass=f=80,afftdn=nf=-25"'>
+            <p class="hint">Фильтр применяется перед распознаванием, поиском говорящих и обработкой образцов.
+              Допускается параметр -af (или -filter:a); формат на выходе остаётся моно 16 кГц.
+              Пустое поле отключает обработку. Например: -af "highpass=f=80,afftdn=nf=-25".</p>
           </fieldset>
           <p id="config-note" class="hint"></p>
         </details>
