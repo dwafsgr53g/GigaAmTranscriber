@@ -400,7 +400,7 @@ def test_subtitles_without_punctuation_setting_reaches_files_and_jobs(app, media
     assert last(app.sent, "settings")["subtitles_without_punctuation"] is True
     app.add_files([str(media[0])])
     [job] = [job for job in app.fake_worker.take() if job[0] == "transcribe"]
-    assert job[-1] is True  # the worker writes the first files with it too
+    assert job[-2] is True and job[-1] == ""  # punctuation flag, then optional FFmpeg filter
     item = app.files[0]
     finish(app, media[0], [segment(0.0, 2.0, "Текст, да.")])
     assert app.create_output(item.id, "srt")
@@ -957,7 +957,8 @@ def suggest_jobs(app):
 
 def test_doubtful_words_are_read_again_by_whisper(app, searching):
     [job] = suggest_jobs(app)
-    kind, request, path, windows, models, device, threads, language, terms, more = job
+    kind, request, path, windows, models, device, threads, language, terms, more, ffmpeg_args = job
+    assert ffmpeg_args == ""
     assert (path, models, more) == (searching.path, ["Whisper"], ())  # one line per job for whisper.cpp  # not CTC (plan 06 A5), not RNNT (made the text)
     # The whole first line is read: the cuts lie before "наш" and after "и".
     (left_lo, left_hi), (right_lo, right_hi) = windows

@@ -20,6 +20,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-build.txt
+      - name: Install FFmpeg
+        run: choco install ffmpeg --no-progress
       - name: Install test dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Compile Python modules

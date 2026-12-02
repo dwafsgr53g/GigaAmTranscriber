@@ -237,7 +237,8 @@ class Worker(threading.Thread):
         "suggest" for a group of doubtful words (plan 06).
         """
         try:
-            piece, start = self._cut(path, windows, ffmpeg_args)
+            piece, start = (self._cut(path, windows, ffmpeg_args)
+                            if ffmpeg_args else self._cut(path, windows))
         except Exception as error:  # the file is gone or unreadable: no model can run
             self.events.put((prefix + "_failed", request, str(error) or type(error).__name__))
             self.events.put((prefix + "_done", request))
@@ -282,7 +283,8 @@ class Worker(threading.Thread):
         pieces = []
         try:
             for part_windows, _ in parts:
-                pieces.append(self._cut(path, part_windows, ffmpeg_args))
+                pieces.append(self._cut(path, part_windows, ffmpeg_args)
+                              if ffmpeg_args else self._cut(path, part_windows))
         except Exception as error:  # the file is gone or unreadable: no model can run
             self.events.put(("suggest_failed", request, str(error) or type(error).__name__))
             self.events.put(("suggest_done", request))

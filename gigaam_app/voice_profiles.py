@@ -194,8 +194,13 @@ def match_speakers(centroids, threshold=DEFAULT_MATCH_THRESHOLD, path=None):
         return matches
     reference = np.stack([item["embedding"] for item in profiles])
     similarities = vectors @ reference.T
-    candidates = sorted(((float(similarities[speaker, profile]), speaker, profile)
-                         for speaker in range(len(vectors)) for profile in range(len(profiles))), reverse=True)
+    # Resolve equal-score ties deterministically: earlier diarized speakers and profiles
+    # win, rather than a later duplicate voice stealing the first profile.
+    candidates = sorted(
+        ((float(similarities[speaker, profile]), speaker, profile)
+         for speaker in range(len(vectors)) for profile in range(len(profiles))),
+        key=lambda item: (-item[0], item[1], item[2]),
+    )
     used_speakers, used_profiles = set(), set()
     for similarity, speaker, profile_index in candidates:
         if similarity < float(threshold):

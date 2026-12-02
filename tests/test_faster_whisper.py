@@ -208,7 +208,7 @@ def run_suggest(engine_asr, job_parts, models=("faster-whisper",)):
     from gigaam_app.worker import Worker
     events = queue.Queue()
     worker = Worker(events)
-    worker._cut = lambda path, windows: (np.zeros(16000, np.float32), windows[0][0])
+    worker._cut = lambda path, windows, ffmpeg_args=None: (np.zeros(16000, np.float32), windows[0][0])
     engine_stub = SimpleNamespace(asr=engine_asr, uses_language=True, set_language=engine_asr.set_language)
     worker._engine_for = lambda key, on_load=None: engine_stub
     (windows, language), more = job_parts[0], tuple(job_parts[1:])
