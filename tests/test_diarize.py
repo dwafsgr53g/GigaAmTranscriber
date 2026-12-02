@@ -194,3 +194,29 @@ def test_worker_diarize_reports_a_missing_model(monkeypatch):
     Worker(events)._diarize(1, "a.wav", "cpu", 0)
     kind, request, turns, error = events.get()
     assert (kind, request, turns) == ("diarize_result", 1, None) and "Speakers" in error
+
+
+def test_embed_reference_uses_the_same_single_speaker_centroid():
+    from gigaam_app.diarize import Diarization, SpeakerModel
+    model = object.__new__(SpeakerModel)
+    expected = np.arange(1, 257, dtype=np.float32)
+    calls = []
+
+    def fake_diarize(audio, num_speakers=None, exclude_overlap=False):
+        calls.append((len(audio), num_speakers, exclude_overlap))
+        return Diarization(centroids=expected.reshape(1, -1), speakers=1)
+
+    model.diarize = fake_diarize
+    embedding = model.embed_reference(np.ones(3 * 16000, dtype=np.float32))
+    assert calls == [(3 * 16000, 1, True)]
+    assert np.linalg.norm(embedding) == pytest.approx(1.0)
+    assert np.allclose(embedding, expected / np.linalg.norm(expected))
+
+
+def test_embed_reference_rejects_short_or_silent_audio():
+    from gigaam_app.diarize import SpeakerModel
+    model = object.__new__(SpeakerModel)
+    with pytest.raises(ValueError, match="3 seconds"):
+        model.embed_reference(np.ones(2 * 16000, dtype=np.float32))
+    with pytest.raises(ValueError, match="silent"):
+        model.embed_reference(np.zeros(3 * 16000, dtype=np.float32))

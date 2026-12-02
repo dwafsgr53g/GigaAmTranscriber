@@ -97,6 +97,29 @@ class SpeakerModel:
     def on_gpu(self):
         return self.provider != "CPUExecutionProvider"
 
+    def embed_reference(self, audio):
+        """Build a single-speaker voice embedding from a clean reference recording.
+
+        The reference must contain at least three seconds of speech by one person.
+        The same pyannote/WeSpeaker embedding model is used for references and for
+        diarization centroids, so no additional model or runtime is needed.
+        """
+        samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if len(samples) < 3 * SAMPLE_RATE:
+            raise ValueError("A voice sample must contain at least 3 seconds of audio")
+        if not np.all(np.isfinite(samples)) or float(np.sqrt(np.mean(samples * samples))) < 1e-4:
+            raise ValueError("The voice sample is silent or contains invalid audio")
+        result = self.diarize(samples, num_speakers=1, exclude_overlap=True)
+        if result.cancelled:
+            raise Cancelled("Voice sample analysis was cancelled")
+        if result.centroids is None or len(result.centroids) != 1:
+            raise ValueError("No usable voice was found in the sample")
+        embedding = np.asarray(result.centroids[0], dtype=np.float32)
+        norm = float(np.linalg.norm(embedding))
+        if not np.all(np.isfinite(embedding)) or norm <= 1e-8:
+            raise ValueError("The voice sample did not produce a valid voice embedding")
+        return embedding / norm
+
     def diarize(self, audio, num_speakers=None, step=None, exclude_overlap=False,
                 on_progress=None, should_cancel=None):
         """Speaker turns of `audio` (float32 mono, 16 kHz).
