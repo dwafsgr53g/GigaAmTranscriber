@@ -14,6 +14,7 @@
   "suggest": "gpu",
   "speakers": false,
   "show_speakers": true,
+  "voice_match_threshold": 0.72,
   "outputs": ["txt", "timestamps"],
   "subtitles_without_punctuation": false,
   "vad_threshold": 0.5,

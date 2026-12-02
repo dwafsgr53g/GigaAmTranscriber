@@ -94,6 +94,17 @@ def test_speaker_names_shown_by_default_and_round_trip():
     assert again.show_speakers is False
 
 
+def test_voice_match_threshold_is_validated_and_round_trips():
+    from gigaam_app.voice_profiles import DEFAULT_MATCH_THRESHOLD
+    assert config.Settings().voice_match_threshold == DEFAULT_MATCH_THRESHOLD
+    settings = config.parse({"voice_match_threshold": 0.65})
+    again = config.parse(json.loads(settings.to_json()))
+    assert again.voice_match_threshold == 0.65
+    for value in (-0.01, 1.01, True, "0.65", float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="voice_match_threshold"):
+            config.parse({"voice_match_threshold": value})
+
+
 def test_doubt_marks_default_on_and_round_trip():
     assert (config.Settings().doubt_marks, config.Settings().doubt_style) == (True, "underline")
     settings = config.parse({"doubt_marks": False, "doubt_style": "colors", "doubt_light": 0.9, "doubt_strong": 0.5})

@@ -18,6 +18,9 @@ from .paths import downloads_dir, replace_file
 PROFILE_VERSION = 1
 EMBEDDING_DIMENSION = 256  # pyannote community-1 / WeSpeaker ResNet34-LM
 DEFAULT_MATCH_THRESHOLD = 0.72  # conservative starting point; validate against real recordings
+DEFAULT_MATCH_MARGIN = 0.05
+MIN_MATCH_FRAGMENTS = 3
+TOP_MATCH_FRACTION = 0.25
 
 
 def profiles_path():
@@ -152,7 +155,7 @@ def remove_profile(profile_id, path=None):
 
 
 def profile_embeddings(path=None):
-    """Return one normalised mean embedding per profile for matching in the same model space."""
+    """Return the legacy mean-embedding view; matching keeps samples separate."""
     _, profiles = _read(path)
     result = []
     for profile in profiles:
@@ -167,16 +170,58 @@ def profile_embeddings(path=None):
     return result
 
 
-def match_speakers(centroids, threshold=DEFAULT_MATCH_THRESHOLD, path=None):
-    """Match diarization centroids to unique saved profiles using cosine similarity.
+def _matching_profiles(path):
+    _, stored = _read(path)
+    profiles = []
+    for profile in stored:
+        if profile["samples"]:
+            profiles.append({"id": profile["id"], "name": profile["name"],
+                             "embeddings": np.stack([_normalise_embedding(sample["embedding"])
+                                                     for sample in profile["samples"]])})
+    return profiles
 
-    The returned list is aligned with the centroid/speaker order. Each item is either
-    None or {id, name, similarity}; a profile can claim at most one speaker in a file.
-    The threshold is deliberately explicit because it must be calibrated on the user's
-    recordings and microphone conditions before being treated as an identity guarantee.
+
+def _speaker_evidence(centroid, fragment):
+    if fragment is None:
+        return centroid.reshape(1, -1), np.ones(1, dtype=np.float64)
+    embeddings = np.asarray(fragment.get("embeddings"), dtype=np.float32)
+    weights = np.asarray(fragment.get("weights"), dtype=np.float64).reshape(-1)
+    if embeddings.size == 0:
+        return np.empty((0, EMBEDDING_DIMENSION), dtype=np.float32), weights[:0]
+    embeddings = embeddings.reshape(-1, EMBEDDING_DIMENSION)
+    if len(embeddings) != len(weights) or not np.all(np.isfinite(weights)):
+        raise ValueError("Invalid speaker fragments")
+    norms = np.linalg.norm(embeddings, axis=1)
+    valid = (weights > 0) & (norms > 1e-8) & np.all(np.isfinite(embeddings), axis=1)
+    embeddings, weights, norms = embeddings[valid], weights[valid], norms[valid]
+    return embeddings / norms[:, None], weights
+
+
+def _profile_score(vectors, weights, references):
+    count = max(1, int(np.ceil(len(vectors) * TOP_MATCH_FRACTION)))
+    best = -np.inf
+    for reference in references:
+        similarities = vectors @ reference
+        chosen = np.argsort(-similarities, kind="stable")[:count]
+        score = float(np.average(similarities[chosen], weights=weights[chosen]))
+        best = max(best, score)
+    return float(best)
+
+
+def match_speakers(centroids, threshold=DEFAULT_MATCH_THRESHOLD, path=None, fragments=None,
+                   margin=DEFAULT_MATCH_MARGIN):
+    """Match speakers to unique profiles using weighted fragment evidence.
+
+    Each profile keeps its samples separate. A score is the best reference sample's
+    weighted mean over the strongest quarter of clean target fragments. Real fragment
+    input needs at least MIN_MATCH_FRAGMENTS windows and a clear margin over the
+    runner-up profile. Centroid-only input remains supported for older workers.
+    Similarity is cosine similarity, not a calibrated identification probability.
     """
     if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not -1 <= threshold <= 1:
         raise ValueError("Voice match threshold must be between -1 and 1")
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= 2:
+        raise ValueError("Voice match margin must be between 0 and 2")
     vectors = np.asarray(centroids, dtype=np.float32)
     if vectors.size == 0:
         return []
@@ -188,27 +233,32 @@ def match_speakers(centroids, threshold=DEFAULT_MATCH_THRESHOLD, path=None):
     if np.any(norms <= 1e-8):
         raise ValueError("Speaker centroids contain an empty embedding")
     vectors = vectors / norms
-    profiles = profile_embeddings(path)
+    if fragments is not None and len(fragments) != len(vectors):
+        raise ValueError("Speaker fragments do not align with centroids")
+    profiles = _matching_profiles(path)
     matches = [None] * len(vectors)
     if not profiles:
         return matches
-    reference = np.stack([item["embedding"] for item in profiles])
-    similarities = vectors @ reference.T
-    # Resolve equal-score ties deterministically: earlier diarized speakers and profiles
-    # win, rather than a later duplicate voice stealing the first profile.
-    candidates = sorted(
-        ((float(similarities[speaker, profile]), speaker, profile)
-         for speaker in range(len(vectors)) for profile in range(len(profiles))),
-        key=lambda item: (-item[0], item[1], item[2]),
-    )
+    candidates = []
+    for speaker, centroid in enumerate(vectors):
+        fragment = fragments[speaker] if fragments is not None else None
+        evidence, weights = _speaker_evidence(centroid, fragment)
+        if not len(evidence) or fragments is not None and len(evidence) < MIN_MATCH_FRAGMENTS:
+            continue
+        scores = [_profile_score(evidence, weights, profile["embeddings"]) for profile in profiles]
+        best = int(np.argmax(scores))
+        runner_up = max((score for index, score in enumerate(scores) if index != best), default=-np.inf)
+        if scores[best] < float(threshold) or scores[best] - runner_up < float(margin):
+            continue
+        candidates.append((scores[best], speaker, best, len(evidence)))
+    candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
     used_speakers, used_profiles = set(), set()
-    for similarity, speaker, profile_index in candidates:
-        if similarity < float(threshold):
-            break
+    for similarity, speaker, profile_index, support in candidates:
         if speaker in used_speakers or profile_index in used_profiles:
             continue
         profile = profiles[profile_index]
-        matches[speaker] = {"id": profile["id"], "name": profile["name"], "similarity": similarity}
+        matches[speaker] = {"id": profile["id"], "name": profile["name"],
+                            "similarity": similarity, "support": support}
         used_speakers.add(speaker)
         used_profiles.add(profile_index)
     return matches

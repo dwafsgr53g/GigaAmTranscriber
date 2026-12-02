@@ -65,6 +65,7 @@ class Settings:
     ffmpeg_args: str = ""             # optional FFmpeg audio filter, e.g. -af "highpass=f=80"
     speakers: bool = False            # find who speaks when after each file (plan 07)
     show_speakers: bool = True        # the window shows the speaker names (switch "Говорящие"); files always have them
+    voice_match_threshold: float = 0.72  # cosine similarity required to name a speaker from a voice profile
     outputs: list = field(default_factory=lambda: list(DEFAULT_FORMATS))
     subtitles_without_punctuation: bool = False  # the two SRT formats leave out , . ? ! and the like
     vad: VadOptions = field(default_factory=VadOptions)
@@ -157,6 +158,10 @@ def parse(data):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
                 raise ValueError("player_volume: expected a number from 0 to 1")
             settings.player_volume = float(value)
+        elif key == "voice_match_threshold":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                raise ValueError("voice_match_threshold: expected a number from 0 to 1")
+            settings.voice_match_threshold = float(value)
         elif key in ("doubt_light", "doubt_strong"):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
                 raise ValueError(f"{key}: expected a number above 0 and at most 1")

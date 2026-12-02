@@ -284,7 +284,8 @@ def main(argv=None):
                 say(f"{path.name}: no speech found, nothing written")
                 continue
             if speaker_model is not None:
-                found, seconds = find_speakers(speaker_model, path, result, speakers or None, ffmpeg_args)
+                found, seconds = find_speakers(speaker_model, path, result, speakers or None, ffmpeg_args,
+                                               settings.voice_match_threshold)
                 say(f"{path.name}: {found} speaker(s) found in {seconds:.1f} s")
             written = write_outputs(result, formats, args.out_dir, doubt_below=settings.doubt_light,
                                     subtitles_without_punctuation=plain_subtitles)
@@ -312,19 +313,23 @@ def load_speaker_model(device, threads, quiet):
         return None
 
 
-def find_speakers(model, path, result, count, ffmpeg_args=None):
+def find_speakers(model, path, result, count, ffmpeg_args=None, threshold=None):
     """Assign diarized turns and any matching saved reference voice profiles."""
     from . import voice_profiles
-    from .diarize import assign_speakers
+    from .diarize import assign_speakers_with_order
+    threshold = voice_profiles.DEFAULT_MATCH_THRESHOLD if threshold is None else threshold
     started = time.perf_counter()
     audio = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
     found = model.diarize(audio, num_speakers=count)
-    result.speakers = assign_speakers(result.segments, found.exclusive_turns)
+    result.speakers, order = assign_speakers_with_order(result.segments, found.exclusive_turns)
+    result.speaker_similarities = [None] * len(result.speakers)
     if found.centroids is not None:
-        matches = voice_profiles.match_speakers(found.centroids)
-        for index, match in enumerate(matches):
-            if match is not None and index < len(result.speakers):
+        matches = voice_profiles.match_speakers(found.centroids, threshold=threshold, fragments=found.fragments)
+        for index, raw_speaker in enumerate(order):
+            match = matches[raw_speaker] if raw_speaker < len(matches) else None
+            if match is not None:
                 result.speakers[index] = match["name"]
+                result.speaker_similarities[index] = match["similarity"]
     return len(result.speakers), time.perf_counter() - started
 
 

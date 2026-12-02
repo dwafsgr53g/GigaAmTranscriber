@@ -355,6 +355,19 @@ def test_json_keeps_names_and_word_speakers():
     assert [w.get("speaker") for w in data["segments"][1]["words"]] == [0, None, 0]
 
 
+def test_voice_profile_similarity_is_written_and_kept_separate_in_json():
+    transcript = spoken_transcript()
+    transcript.speaker_similarities = [0.876, None]
+    assert plain_text(transcript).startswith("Анна (сходство 88%): Привет.")
+    assert "Анна (сходство 88%):" in timestamped_text(transcript)
+    assert "**Анна (сходство 88%):**" in markdown_text(transcript, today=DAY)
+    data = json.loads(json_text(transcript))
+    assert data["speaker_similarities"] == [0.876, None]
+    assert data["speakers"] == ["Анна", "Говорящий 2"]
+    transcript.speaker_similarities = [None, None]
+    assert "speaker_similarities" not in json.loads(json_text(transcript))
+
+
 def test_without_speakers_nothing_changes():
     transcript = spoken_transcript()
     transcript.speakers = None

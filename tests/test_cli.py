@@ -170,6 +170,34 @@ def test_speakers_are_named_in_the_files(tmp_path, monkeypatch, capsys):
     assert "2 speaker(s) found" in capsys.readouterr().out
 
 
+def test_find_speakers_uses_threshold_and_raw_centroid_order(tmp_path, monkeypatch):
+    import numpy as np
+    from gigaam_app import voice_profiles
+    from gigaam_app.diarize import Diarization, Turn
+
+    class ReorderedSpeakerModel:
+        def diarize(self, audio, num_speakers=None):
+            return Diarization(exclusive_turns=[Turn(0.0, 0.05, 0), Turn(0.05, 1.0, 1), Turn(1.8, 3.0, 0)],
+                               speakers=2, centroids=np.ones((2, 256), dtype=np.float32))
+
+    seen = {}
+
+    def matches(centroids, threshold, fragments):
+        seen["threshold"] = threshold
+        seen["fragments"] = fragments
+        return [{"id": "profile-1", "name": "Анна", "similarity": 0.8}, None]
+
+    monkeypatch.setattr(cli, "decode_audio", lambda path: None)
+    monkeypatch.setattr(voice_profiles, "match_speakers", matches)
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"")
+    result = SpokenTranscriber("RNNT", "cpu", 0, "auto").transcribe(audio, None)
+    assert cli.find_speakers(ReorderedSpeakerModel(), audio, result, None, threshold=0.65)[0] == 2
+    assert seen["threshold"] == 0.65 and seen["fragments"] is None
+    assert result.speakers == ["Говорящий 1", "Анна"]
+    assert result.speaker_similarities == [None, 0.8]
+
+
 def test_the_settings_file_turns_speakers_on(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "Transcriber", SpokenTranscriber)
     monkeypatch.setattr(cli, "load_speaker_model", lambda device, threads, quiet: FakeSpeakerModel())
