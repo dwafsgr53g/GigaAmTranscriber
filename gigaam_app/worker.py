@@ -23,12 +23,17 @@ C2, faster-whisper reads them in one batch); each suggest_result then ends with 
 its piece.
 
 Looking for speakers (plan 07, diarize.py), job ("diarize", request, path, device, threads,
-num_speakers), sends ("diarize_loading", request) when the speaker models load,
+num_speakers, ffmpeg_args), sends ("diarize_loading", request) when the speaker models load,
 ("diarize_progress", request, done, total), on success ("diarize_found", request, count)
 (how many speakers the model found by itself, also when a number was given) and at the end one
-("diarize_result", request, turns or None, error text or None): turns are
-(start, end, speaker) of the exclusive diarization (one speaker at a time); None with
-no error text when the job was cancelled.
+("diarize_result", request, turns or None, centroids or None, error text or None): turns are
+(start, end, speaker) of the exclusive diarization (one speaker at a time); centroids are the
+corresponding 256-dimensional voice embeddings used to match saved reference profiles.
+A cancelled job returns no turns or centroids and no error text.
+
+Building a reference profile sends ("voice_sample", request, profile_id, path, device, threads,
+ffmpeg_args) and returns ("voice_sample_result", request, profile_id, path, embedding or None,
+error text or None). The same ONNX speaker model is reused for this and diarization.
 """
 
 import multiprocessing

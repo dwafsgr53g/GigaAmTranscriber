@@ -1644,6 +1644,48 @@ def test_the_setting_downloads_the_models_then_finds_the_speakers(app, media, mo
     assert saved["speakers"] == ["Говорящий 1", "Говорящий 2"]
 
 
+def test_reference_voice_profile_match_renames_the_diarized_speaker(spoken, app, monkeypatch):
+    app.find_speakers(spoken.id)
+    [job] = speaker_jobs(app)
+    seen = {}
+
+    def matches(centroids):
+        seen["centroids"] = centroids
+        return [{"id": "profile-1", "name": "Анна", "similarity": 0.94}, None]
+
+    monkeypatch.setattr(controller_module.voice_profiles, "match_speakers", matches)
+    centroids = [[0.1] * 256, [0.2] * 256]
+    app.handle(("diarize_result", job[1], TURNS, centroids, None))
+    assert seen["centroids"] == centroids
+    assert spoken.result.speakers == ["Анна", "Говорящий 2"]
+    assert json.loads(spoken.written["json"].read_text(encoding="utf-8"))["speakers"] == [
+        "Анна", "Говорящий 2"
+    ]
+
+
+def test_reference_sample_stays_queued_until_speaker_model_download(app, monkeypatch, tmp_path):
+    profile_store = tmp_path / "voice-profiles.json"
+    monkeypatch.setattr(controller_module.voice_profiles, "profiles_path", lambda: profile_store)
+    app.fake_worker.take()  # initial model load
+    profile = app.create_voice_profile("Иван")
+    sample = tmp_path / "ivan.wav"
+    sample.write_bytes(b"reference audio")
+    assert app.add_voice_samples(profile["id"], [str(sample)]) == 1
+    [download] = app.fake_worker.take()
+    assert download == ("download", catalog.SPEAKER_MODEL)
+    assert len(app.voice_sample_queue) == 1  # it must survive until the model is installed
+
+    monkeypatch.setattr(catalog, "installed_folder", lambda info: tmp_path)
+    app.handle(("download_done", catalog.SPEAKER_MODEL.key, tmp_path))
+    [job] = app.fake_worker.take()
+    assert job[0] == "voice_sample" and job[2] == profile["id"] and job[3] == sample
+    request = app.voice_sample_busy["request"]
+    app.handle(("voice_sample_result", request, profile["id"], str(sample), [1.0] * 256, None))
+    assert controller_module.voice_profiles.list_profiles() == [
+        {"id": profile["id"], "name": "Иван", "samples": 1}
+    ]
+
+
 def test_the_button_with_a_known_count_holds_the_next_file(spoken, app, media):
     assert app.find_speakers(spoken.id, 3)
     [job] = speaker_jobs(app)
