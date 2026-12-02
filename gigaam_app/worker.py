@@ -26,10 +26,11 @@ Looking for speakers (plan 07, diarize.py), job ("diarize", request, path, devic
 num_speakers, ffmpeg_args), sends ("diarize_loading", request) when the speaker models load,
 ("diarize_progress", request, done, total), on success ("diarize_found", request, count)
 (how many speakers the model found by itself, also when a number was given) and at the end one
-("diarize_result", request, turns or None, centroids or None, error text or None): turns are
-(start, end, speaker) of the exclusive diarization (one speaker at a time); centroids are the
-corresponding 256-dimensional voice embeddings used to match saved reference profiles.
-A cancelled job returns no turns or centroids and no error text.
+("diarize_result", request, turns or None, centroids or None, fragments or None, error text or None):
+turns are (start, end, speaker) of the exclusive diarization (one speaker at a time); centroids
+are the corresponding 256-dimensional voice embeddings, and fragments hold up to 32 clean-window
+embeddings and weights per speaker for reference profile matching. A cancelled job returns no
+turns, centroids or fragments and no error text.
 
 Building a reference profile sends ("voice_sample", request, profile_id, path, device, threads,
 ffmpeg_args) and returns ("voice_sample_result", request, profile_id, path, embedding or None,
@@ -353,8 +354,12 @@ class Worker(threading.Thread):
             return
         turns = [(turn.start, turn.end, turn.speaker) for turn in result.exclusive_turns]
         centroids = result.centroids.tolist() if result.centroids is not None else None
+        fragments = None if result.fragments is None else [
+            {"embeddings": item["embeddings"].tolist(), "weights": item["weights"].tolist()}
+            for item in result.fragments
+        ]
         self.events.put(("diarize_found", request, result.found))
-        self.events.put(("diarize_result", request, turns, centroids, None))
+        self.events.put(("diarize_result", request, turns, centroids, fragments, None))
 
     def _voice_sample(self, request, profile_id, path, device, threads, ffmpeg_args=None):
         """Create a reference embedding from one selected local audio file."""

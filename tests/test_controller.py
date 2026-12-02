@@ -1660,19 +1660,21 @@ def test_reference_voice_profile_match_renames_the_diarized_speaker(spoken, app,
     [job] = speaker_jobs(app)
     seen = {}
 
-    def matches(centroids, threshold):
+    def matches(centroids, threshold, fragments):
         seen["centroids"] = centroids
         seen["threshold"] = threshold
+        seen["fragments"] = fragments
         return [{"id": "profile-1", "name": "Анна", "similarity": 0.94}, None]
 
     monkeypatch.setattr(controller_module.voice_profiles, "match_speakers", matches)
     centroids = [[0.1] * 256, [0.2] * 256]
     app.handle(("diarize_result", job[1], TURNS, centroids, None))
-    assert seen["centroids"] == centroids and seen["threshold"] == 0.72
+    assert seen["centroids"] == centroids and seen["threshold"] == 0.72 and seen["fragments"] is None
     assert spoken.result.speakers == ["Анна", "Говорящий 2"]
-    assert json.loads(spoken.written["json"].read_text(encoding="utf-8"))["speakers"] == [
-        "Анна", "Говорящий 2"
-    ]
+    assert spoken.result.speaker_similarities == [0.94, None]
+    saved = json.loads(spoken.written["json"].read_text(encoding="utf-8"))
+    assert saved["speakers"] == ["Анна", "Говорящий 2"]
+    assert saved["speaker_similarities"] == [0.94, None]
 
 
 def test_reference_match_follows_raw_speaker_after_word_renumbering(spoken, app, monkeypatch):
@@ -1681,16 +1683,19 @@ def test_reference_match_follows_raw_speaker_after_word_renumbering(spoken, app,
     [job] = speaker_jobs(app)
     seen = {}
 
-    def matches(centroids, threshold):
+    def matches(centroids, threshold, fragments):
         seen["threshold"] = threshold
+        seen["fragments"] = fragments
         return [{"id": "profile-1", "name": "Анна", "similarity": 0.8}, None]
 
     monkeypatch.setattr(controller_module.voice_profiles, "match_speakers", matches)
     turns = [(0.0, 0.05, 0), (0.05, 1.3, 1), (1.5, 2.1, 0), (2.9, 4.0, 1)]
     centroids = [[0.1] * 256, [0.2] * 256]
-    app.handle(("diarize_result", job[1], turns, centroids, None))
-    assert seen["threshold"] == 0.65
+    fragments = ["speaker-0", "speaker-1"]
+    app.handle(("diarize_result", job[1], turns, centroids, fragments, None))
+    assert seen["threshold"] == 0.65 and seen["fragments"] == fragments
     assert spoken.result.speakers == ["Говорящий 1", "Анна"]
+    assert spoken.result.speaker_similarities == [None, 0.8]
     assert [word.speaker for segment in spoken.segments for word in segment.words] == [0, 0, 0, 1, 0, 0, 0]
 
 

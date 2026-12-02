@@ -322,12 +322,14 @@ def find_speakers(model, path, result, count, ffmpeg_args=None, threshold=None):
     audio = decode_audio(path, ffmpeg_args=ffmpeg_args) if ffmpeg_args else decode_audio(path)
     found = model.diarize(audio, num_speakers=count)
     result.speakers, order = assign_speakers_with_order(result.segments, found.exclusive_turns)
+    result.speaker_similarities = [None] * len(result.speakers)
     if found.centroids is not None:
-        matches = voice_profiles.match_speakers(found.centroids, threshold=threshold)
+        matches = voice_profiles.match_speakers(found.centroids, threshold=threshold, fragments=found.fragments)
         for index, raw_speaker in enumerate(order):
             match = matches[raw_speaker] if raw_speaker < len(matches) else None
             if match is not None:
                 result.speakers[index] = match["name"]
+                result.speaker_similarities[index] = match["similarity"]
     return len(result.speakers), time.perf_counter() - started
 
 

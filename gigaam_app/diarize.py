@@ -49,6 +49,7 @@ SEGMENTATION_BATCH = 32
 EMBEDDING_BATCH = 32
 FBANK_SHIFT = 160                # 10 ms
 FBANK_LENGTH = 400               # 25 ms
+MAX_MATCH_FRAGMENTS = 32         # bounded IPC payload and matching cost per speaker
 
 
 @dataclass
@@ -64,6 +65,8 @@ class Diarization:
     exclusive_turns: list = field(default_factory=list)  # one speaker at a time (for words)
     speakers: int = 0
     centroids: np.ndarray = None  # (speakers, 256) voice print of each speaker
+    # Per speaker: {"embeddings": (fragments, 256), "weights": clean active frames}.
+    fragments: list = None
     cancelled: bool = False
     # How many speakers the clustering found by itself (VBx), also when the user gave a
     # number: the window shows it as a hint next to the count (owner, 2026-11-09).
@@ -228,6 +231,8 @@ class SpeakerModel:
         clock.lap("voice prints")
         hard_clusters, centroids, found = self._cluster(embeddings, segmentations, num_speakers)
         clock.lap("clustering")
+        fragments = speaker_fragments(embeddings, segmentations, hard_clusters, len(centroids)) \
+            if centroids is not None else None
         if num_speakers:
             count = np.minimum(count, num_speakers)
         hard_clusters[segmentations.sum(axis=1) == 0] = -2   # silent local speakers
@@ -237,9 +242,14 @@ class SpeakerModel:
         clock.lap("turns")
         self.timings = clock.laps
         if centroids is not None and len(order):
-            centroids = np.pad(centroids, ((0, max(0, binary.shape[1] - len(centroids))), (0, 0)))[order]
+            padding = max(0, binary.shape[1] - len(centroids))
+            centroids = np.pad(centroids, ((0, padding), (0, 0)))[order]
+            empty = {"embeddings": np.empty((0, embeddings.shape[2]), dtype=np.float32),
+                     "weights": np.empty(0, dtype=np.float64)}
+            fragments += [empty] * padding
+            fragments = [fragments[index] for index in order]
         return Diarization(turns=turns, exclusive_turns=exclusive_turns, speakers=len(order), centroids=centroids,
-                           found=found)
+                           fragments=fragments, found=found)
 
     # 2. Speaker count ----------------------------------------------------------------
 
@@ -504,6 +514,28 @@ def words_speakers(words, turns):
             gap = np.maximum(starts - end, start - ends)
             best = int(np.argmin(gap))
         result.append(int(speakers[best]))
+    return result
+
+
+def speaker_fragments(embeddings, segmentations, clusters, speakers):
+    """Select bounded, time-spread voice evidence for every diarized speaker.
+
+    Only local speakers with at least MIN_ACTIVE_RATIO frames of exclusive speech
+    contribute. Weights are those clean frame counts, so longer reliable fragments
+    count more during profile matching.
+    """
+    alone = segmentations * (segmentations.sum(axis=2, keepdims=True) == 1)
+    weights = alone.sum(axis=1)
+    enough = weights >= MIN_ACTIVE_RATIO * segmentations.shape[1]
+    finite = ~np.any(np.isnan(embeddings), axis=2)
+    result = []
+    for speaker in range(speakers):
+        chunks, local = np.where((clusters == speaker) & enough & finite)
+        if len(chunks) > MAX_MATCH_FRAGMENTS:
+            chosen = np.rint(np.linspace(0, len(chunks) - 1, MAX_MATCH_FRAGMENTS)).astype(int)
+            chunks, local = chunks[chosen], local[chosen]
+        result.append({"embeddings": embeddings[chunks, local].astype(np.float32),
+                       "weights": weights[chunks, local].astype(np.float64)})
     return result
 
 

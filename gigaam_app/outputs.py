@@ -88,9 +88,13 @@ class Part:
 
 
 def speaker_name(transcript, index):
-    """The name of speaker `index` ("Говорящий 2" when the list has no name for it)."""
+    """Speaker name with its voice profile cosine similarity, when one was matched."""
     names = transcript.speakers or []
-    return names[index] if 0 <= index < len(names) and names[index] else f"Говорящий {index + 1}"
+    name = names[index] if 0 <= index < len(names) and names[index] else f"Говорящий {index + 1}"
+    similarities = transcript.speaker_similarities or []
+    if 0 <= index < len(similarities) and similarities[index] is not None:
+        name += f" (сходство {round(similarities[index] * 100)}%)"
+    return name
 
 
 def line_parts(transcript):
@@ -297,6 +301,9 @@ def json_text(transcript):
     data.pop("speakers_found", None)        # the window's hint (plan 07)
     if data.get("speakers") is None:
         data.pop("speakers", None)
+    similarities = data.get("speaker_similarities")
+    if not similarities or all(value is None for value in similarities):
+        data.pop("speaker_similarities", None)
     for segment in data["segments"]:
         for word in segment["words"]:
             if word.get("confidence") is None:
@@ -470,7 +477,8 @@ def llm_text(transcript, doubt_below=LLM_DOUBT_BELOW):
     if transcript.speakers:
         lines.append("Текст разделён по говорящим: реплика начинается с имени и двоеточия. Говорящие "
                      "определены автоматически по голосу, поэтому граница реплики или говорящий "
-                     "иногда указаны неверно.")
+                     "иногда указаны неверно. После имени из голосового профиля в скобках указано "
+                     "косинусное сходство голосов, а не вероятность правильного определения.")
     lines.append(f"Отмечено слов: {marked} из {len(words)}." +
                  (f" Мест с разными версиями: {places}." if places else ""))
     return "\n".join(lines + [""] + body) + "\n"

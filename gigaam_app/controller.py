@@ -1417,6 +1417,8 @@ class Controller:
             if names[index] == name:
                 return True
             names[index] = name
+            if item.result.speaker_similarities is not None:
+                item.result.speaker_similarities[index] = None
         self._write_again(item, lines=False)
         return True
 
@@ -1430,17 +1432,28 @@ class Controller:
             names = item.result.speakers
             if not names:
                 raise ValueError("Говорящие в этом файле ещё не определены")
+            similarities = item.result.speaker_similarities
             if speaker is None:
                 used = {entry["index"] for entry in self._speaker_shares(item)}
                 speaker = next((index for index in range(len(names)) if index not in used), len(names))
                 if speaker == len(names):
                     names.append("")
+                    if similarities is not None:
+                        similarities.append(None)
                 names[speaker] = diarize.default_name(speaker)
             elif not 0 <= int(speaker) < len(names):
                 raise ValueError("Этого говорящего уже нет")
             speaker = int(speaker)
+            affected = {speaker}
             for position in fix.positions_between(item.segments, tuple(first), tuple(last)):
-                fix.word_at(item.segments, position).speaker = speaker
+                word = fix.word_at(item.segments, position)
+                if word.speaker is not None:
+                    affected.add(word.speaker)
+                word.speaker = speaker
+            if similarities is not None:
+                for index in affected:
+                    if index < len(similarities):
+                        similarities[index] = None
             item.result.segments = item.segments  # restored files keep a copy of the list
         self._write_again(item)
         return True
@@ -1462,6 +1475,9 @@ class Controller:
                         moved += 1
             if not moved:
                 raise ValueError("Этого говорящего уже нет")
+            if item.result.speaker_similarities is not None:
+                item.result.speaker_similarities[source] = None
+                item.result.speaker_similarities[target] = None
             item.result.segments = item.segments
         self._write_again(item)
         return True
@@ -1544,20 +1560,27 @@ class Controller:
         elif kind == "diarize_result":
             if len(args) == 2:  # compatibility with the earlier worker event shape
                 turns, error = args
-                centroids = None
-            else:
+                centroids = fragments = None
+            elif len(args) == 3:
                 turns, centroids, error = args
+                fragments = None
+            else:
+                turns, centroids, fragments, error = args
             self.diarizing = None
             if current and turns is not None:
                 turns = [diarize.Turn(start, end, speaker) for start, end, speaker in turns]
                 names, order = diarize.assign_speakers_with_order(item.segments, turns, item.result.speakers)
+                similarities = [None] * len(names)
                 if centroids is not None:
-                    matches = voice_profiles.match_speakers(centroids, threshold=self.settings.voice_match_threshold)
+                    matches = voice_profiles.match_speakers(centroids, threshold=self.settings.voice_match_threshold,
+                                                            fragments=fragments)
                     for index, raw_speaker in enumerate(order):
                         match = matches[raw_speaker] if raw_speaker < len(matches) else None
                         if match is not None:
                             names[index] = match["name"]
+                            similarities[index] = match["similarity"]
                 item.result.speakers = names
+                item.result.speaker_similarities = similarities
                 found = search.get("found") if search.get("count") else None
                 item.result.speakers_found = found or len(item.result.speakers)
                 self._write_again(item)

@@ -159,6 +159,20 @@ def test_assign_speakers_returns_raw_centroid_order_after_word_renumbering():
     assert [word.speaker for word in segments[0].words] == [0, 1]
 
 
+def test_speaker_fragments_are_clean_capped_and_spread_over_time():
+    chunks, frames, local = 40, 10, 3
+    segmentations = np.zeros((chunks, frames, local), dtype=np.uint8)
+    segmentations[:, :3, 0] = 1
+    clusters = np.full((chunks, local), -2)
+    clusters[:, 0] = 0
+    embeddings = np.zeros((chunks, local, 256), dtype=np.float32)
+    embeddings[:, 0, 0] = np.arange(chunks)
+    [fragment] = diarize.speaker_fragments(embeddings, segmentations, clusters, 1)
+    assert len(fragment["embeddings"]) == diarize.MAX_MATCH_FRAGMENTS
+    assert fragment["embeddings"][0, 0] == 0 and fragment["embeddings"][-1, 0] == chunks - 1
+    assert np.all(fragment["weights"] == 3)
+
+
 def test_worker_diarize_job_sends_turns(monkeypatch, tmp_path):
     import queue
     from gigaam_app import catalog, worker as worker_module
@@ -187,10 +201,11 @@ def test_worker_diarize_job_sends_turns(monkeypatch, tmp_path):
     while not events.empty():
         got.append(events.get())
     assert got[0] == ("diarize_loading", 7)
-    assert ("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None) in got
+    result = ("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None, None)
+    assert result in got
     # The model's own count comes just before the result (the window's hint).
-    assert got.index(("diarize_found", 7, 4)) + 1 == got.index(("diarize_result", 7, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None))
-    assert ("diarize_result", 8, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None) in got
+    assert got.index(("diarize_found", 7, 4)) + 1 == got.index(result)
+    assert ("diarize_result", 8, [(0.0, 1.0, 0), (1.0, 2.0, 1)], None, None, None) in got
     assert FakeModel.loads == 1   # loaded once, kept for the next file
 
 

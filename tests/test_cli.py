@@ -182,8 +182,9 @@ def test_find_speakers_uses_threshold_and_raw_centroid_order(tmp_path, monkeypat
 
     seen = {}
 
-    def matches(centroids, threshold):
+    def matches(centroids, threshold, fragments):
         seen["threshold"] = threshold
+        seen["fragments"] = fragments
         return [{"id": "profile-1", "name": "Анна", "similarity": 0.8}, None]
 
     monkeypatch.setattr(cli, "decode_audio", lambda path: None)
@@ -192,8 +193,9 @@ def test_find_speakers_uses_threshold_and_raw_centroid_order(tmp_path, monkeypat
     audio.write_bytes(b"")
     result = SpokenTranscriber("RNNT", "cpu", 0, "auto").transcribe(audio, None)
     assert cli.find_speakers(ReorderedSpeakerModel(), audio, result, None, threshold=0.65)[0] == 2
-    assert seen["threshold"] == 0.65
+    assert seen["threshold"] == 0.65 and seen["fragments"] is None
     assert result.speakers == ["Говорящий 1", "Анна"]
+    assert result.speaker_similarities == [None, 0.8]
 
 
 def test_the_settings_file_turns_speakers_on(tmp_path, monkeypatch):
