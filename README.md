@@ -96,7 +96,11 @@ saved files always carry them. Each turn starts with the speaker's coloured name
 own line, and a line of chips under the switches shows each speaker's share of the
 speech. A click on a name renames that speaker, gives the turn to another or a new
 speaker, or merges two speakers; selected words get **Говорящий** for the same.
-**Настройки** -> **Говорящие** runs the search after every file.
+**Настройки** -> **Говорящие** runs the search after every file. Saved reference voice profiles
+name matching speakers automatically. **Подписывать профилем при сходстве от** sets the required
+cosine similarity (0.72 by default): lower values find more matches but increase the risk of a wrong
+name. A change applies to the next speaker search. The command line reads the same
+`voice_match_threshold` setting from `gigaam-config.json`.
 
 A bar under the text plays the whole file (play / pause, seeking, speed, volume;
 Space plays and pauses) and highlights the word being spoken. A line the recogniser cut in

@@ -150,6 +150,15 @@ def test_assign_speakers_numbers_by_first_word_and_keeps_names():
     assert diarize.assign_speakers(segments, turns, names=["Анна", ""]) == ["Анна", "Говорящий 2"]
 
 
+def test_assign_speakers_returns_raw_centroid_order_after_word_renumbering():
+    segments = [line(("а", 1.5, 1.6), ("б", 2.5, 2.6))]
+    turns = [Turn(0.0, 1.0, 0), Turn(1.0, 2.0, 1), Turn(2.0, 3.0, 0)]
+    names, order = diarize.assign_speakers_with_order(segments, turns)
+    assert names == ["Говорящий 1", "Говорящий 2"]
+    assert order == [1, 0]
+    assert [word.speaker for word in segments[0].words] == [0, 1]
+
+
 def test_worker_diarize_job_sends_turns(monkeypatch, tmp_path):
     import queue
     from gigaam_app import catalog, worker as worker_module

@@ -512,11 +512,17 @@ def default_name(index):
 
 
 def assign_speakers(segments, turns, names=None):
-    """Give every word of the segments its speaker from the (exclusive) turns.
+    """Give every word its speaker and return names numbered by first word."""
+    return assign_speakers_with_order(segments, turns, names)[0]
+
+
+def assign_speakers_with_order(segments, turns, names=None):
+    """Return speaker names and the raw diarization speaker behind each name.
 
     Speakers are numbered by their first word, so "Говорящий 1" speaks first; a
-    speaker without words gets no number. Returns the speaker names: `names` (the
-    user's renames from an earlier run, by number) where given, else default ones.
+    speaker without words gets no number. `names` keeps the user's renames from
+    an earlier run. The returned order maps each new number back to the raw
+    speaker, whose voice centroid can have a different first-appearance number.
     """
     words = [word for segment in segments for word in segment.words]
     raw = words_speakers([(word.start, word.end) for word in words], turns)
@@ -526,7 +532,9 @@ def assign_speakers(segments, turns, names=None):
             speaker = numbers.setdefault(speaker, len(numbers))
         word.speaker = speaker
     names = list(names or [])
-    return [names[i] if i < len(names) and names[i] else default_name(i) for i in range(len(numbers))]
+    labels = [names[i] if i < len(names) and names[i] else default_name(i) for i in range(len(numbers))]
+    order = sorted(numbers, key=numbers.get)
+    return labels, order
 
 
 class _Clock:

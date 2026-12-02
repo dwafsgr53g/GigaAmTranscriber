@@ -1728,6 +1728,7 @@ function renderSettings() {
     engines.appendChild(label);
   }
   $('speakers').checked = !!settings.speakers;
+  $('voice-match-threshold').value = Math.round((settings.voice_match_threshold ?? 0.72) * 100);
   $('speakers-size').textContent = options.speaker_download
     ? `Модели для этого (${options.speaker_download}) скачиваются при первом использовании.` : '';
   renderVoiceProfiles(options.voice_profiles || []);
@@ -2014,6 +2015,9 @@ for (const input of document.querySelectorAll('input[name="doubt-style"]')) {
 $('text').addEventListener('mouseover', showConfidence);
 $('suggest').addEventListener('change', () => changeSetting({ suggest: $('suggest').value }));
 $('speakers').addEventListener('change', () => changeSetting({ speakers: $('speakers').checked }));
+$('voice-match-threshold').addEventListener('change', () => changeSetting({
+  voice_match_threshold: Number($('voice-match-threshold').value) / 100,
+}));
 $('voice-profile-create').addEventListener('click', async () => {
   const input = $('voice-profile-name');
   const name = input.value.trim();

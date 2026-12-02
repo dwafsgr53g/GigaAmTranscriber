@@ -454,7 +454,7 @@ def test_settings_apply_to_the_next_file_and_reload_the_model(app, media):
                                           "doubt_light": 0.97, "doubt_strong": 0.80, "player_volume": 1.0,
                                           "suggest": "gpu", "whisper_cpu": "whisper.cpp", "ffmpeg_args": "",
                                           "speakers": False,
-                                          "show_speakers": True,
+                                          "show_speakers": True, "voice_match_threshold": 0.72,
                                           "vad_min_silence_ms": 2000, "vad_threshold": 0.5, "max_duration": 25.0}
     assert app.fake_worker.take() == [("load", ("v4-RNNT", "cpu", 4))]
     app.add_files([str(media[0])])
@@ -463,6 +463,16 @@ def test_settings_apply_to_the_next_file_and_reload_the_model(app, media):
     # While a file runs, a change does not load at once; the next file loads it.
     app.set_settings({"model": "CTC"})
     assert app.fake_worker.take() == []
+
+
+def test_voice_match_threshold_is_saved_validated_and_reset(app):
+    app.set_settings({"voice_match_threshold": 0.65})
+    assert config.load(app.settings_path).voice_match_threshold == 0.65
+    assert last(app.sent, "settings")["voice_match_threshold"] == 0.65
+    with pytest.raises(ValueError, match="Voice match threshold"):
+        app.set_settings({"voice_match_threshold": 1.1})
+    app.reset_settings()
+    assert app.settings.voice_match_threshold == 0.72
 
 
 def test_doubt_marks_are_a_view_setting_without_a_reload(app):
@@ -1585,7 +1595,7 @@ def two_voices():
             doubtful_line(("А", 3.0, 3.1, 0.99), ("у", 3.2, 3.3, 0.99), ("тебя?", 3.4, 3.8, 0.99))]
 
 
-TURNS = [(0.0, 1.3, 5), (1.5, 2.1, 2), (2.9, 4.0, 5)]  # raw speaker numbers of the diarization
+TURNS = [(0.0, 1.3, 0), (1.5, 2.1, 1), (2.9, 4.0, 0)]  # speakers in first-appearance order
 
 
 def speaker_jobs(app):
@@ -1650,18 +1660,38 @@ def test_reference_voice_profile_match_renames_the_diarized_speaker(spoken, app,
     [job] = speaker_jobs(app)
     seen = {}
 
-    def matches(centroids):
+    def matches(centroids, threshold):
         seen["centroids"] = centroids
+        seen["threshold"] = threshold
         return [{"id": "profile-1", "name": "Анна", "similarity": 0.94}, None]
 
     monkeypatch.setattr(controller_module.voice_profiles, "match_speakers", matches)
     centroids = [[0.1] * 256, [0.2] * 256]
     app.handle(("diarize_result", job[1], TURNS, centroids, None))
-    assert seen["centroids"] == centroids
+    assert seen["centroids"] == centroids and seen["threshold"] == 0.72
     assert spoken.result.speakers == ["Анна", "Говорящий 2"]
     assert json.loads(spoken.written["json"].read_text(encoding="utf-8"))["speakers"] == [
         "Анна", "Говорящий 2"
     ]
+
+
+def test_reference_match_follows_raw_speaker_after_word_renumbering(spoken, app, monkeypatch):
+    app.set_settings({"voice_match_threshold": 0.65})
+    app.find_speakers(spoken.id)
+    [job] = speaker_jobs(app)
+    seen = {}
+
+    def matches(centroids, threshold):
+        seen["threshold"] = threshold
+        return [{"id": "profile-1", "name": "Анна", "similarity": 0.8}, None]
+
+    monkeypatch.setattr(controller_module.voice_profiles, "match_speakers", matches)
+    turns = [(0.0, 0.05, 0), (0.05, 1.3, 1), (1.5, 2.1, 0), (2.9, 4.0, 1)]
+    centroids = [[0.1] * 256, [0.2] * 256]
+    app.handle(("diarize_result", job[1], turns, centroids, None))
+    assert seen["threshold"] == 0.65
+    assert spoken.result.speakers == ["Говорящий 1", "Анна"]
+    assert [word.speaker for segment in spoken.segments for word in segment.words] == [0, 0, 0, 1, 0, 0, 0]
 
 
 def test_reference_sample_stays_queued_until_speaker_model_download(app, monkeypatch, tmp_path):

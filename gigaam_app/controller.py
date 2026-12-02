@@ -483,7 +483,8 @@ class Controller:
                 "terms": s.terms, "doubt_marks": s.doubt_marks, "doubt_style": s.doubt_style,
                 "doubt_light": s.doubt_light, "doubt_strong": s.doubt_strong, "player_volume": s.player_volume,
                 "suggest": s.suggest, "whisper_cpu": s.whisper_cpu, "ffmpeg_args": s.ffmpeg_args,
-                "speakers": s.speakers, "show_speakers": s.show_speakers, **self._speech_view(s)}
+                "speakers": s.speakers, "show_speakers": s.show_speakers,
+                "voice_match_threshold": s.voice_match_threshold, **self._speech_view(s)}
 
     # ------------------------------------------------------------------ page calls
 
@@ -1549,11 +1550,12 @@ class Controller:
             self.diarizing = None
             if current and turns is not None:
                 turns = [diarize.Turn(start, end, speaker) for start, end, speaker in turns]
-                names = diarize.assign_speakers(item.segments, turns, item.result.speakers)
+                names, order = diarize.assign_speakers_with_order(item.segments, turns, item.result.speakers)
                 if centroids is not None:
-                    matches = voice_profiles.match_speakers(centroids)
-                    for index, match in enumerate(matches):
-                        if match is not None and index < len(names):
+                    matches = voice_profiles.match_speakers(centroids, threshold=self.settings.voice_match_threshold)
+                    for index, raw_speaker in enumerate(order):
+                        match = matches[raw_speaker] if raw_speaker < len(matches) else None
+                        if match is not None:
                             names[index] = match["name"]
                 item.result.speakers = names
                 found = search.get("found") if search.get("count") else None
@@ -1709,6 +1711,11 @@ class Controller:
                 s.speakers = bool(change["speakers"])
             if "show_speakers" in change:
                 s.show_speakers = bool(change["show_speakers"])
+            if "voice_match_threshold" in change:
+                value = float(change["voice_match_threshold"])
+                if not 0 <= value <= 1:
+                    raise ValueError("Voice match threshold must be between 0 and 1")
+                s.voice_match_threshold = value
             if "doubt_style" in change:
                 if change["doubt_style"] not in config.DOUBT_STYLES:
                     raise ValueError(f"Unknown doubt style {change['doubt_style']!r}")
@@ -1759,6 +1766,7 @@ class Controller:
                                   "suggest": defaults.suggest, "whisper_cpu": defaults.whisper_cpu,
                                   "ffmpeg_args": defaults.ffmpeg_args, "speakers": defaults.speakers,
                                   "show_speakers": defaults.show_speakers,
+                                  "voice_match_threshold": defaults.voice_match_threshold,
                                   "doubt_light": defaults.doubt_light, "doubt_strong": defaults.doubt_strong,
                                   **self._speech_view(defaults)})
 
